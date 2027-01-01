@@ -11,11 +11,28 @@ static class FileWindow
 {
     static Window Make(Window owner, string title, UIElement content) => new()
     {
-        Title = title, Owner = owner, Content = content, Width = 1100, Height = 680, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        FontFamily = owner.FontFamily, FontSize = 13, Background = Brushes.White, ShowInTaskbar = false,
+        Title = title,
+        Owner = owner,
+        Content = content,
+        Width = 1100,
+        Height = 680,
+        WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        FontFamily = owner.FontFamily,
+        FontSize = 13,
+        Foreground = Draw.Res("Ink"),
+        Background = Draw.Res("Surface"),
+        UseLayoutRounding = true,
+        ShowInTaskbar = false,
     };
 
     static DataTemplate Template(string xaml) => (DataTemplate)XamlReader.Parse($"<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">{xaml}</DataTemplate>");
+
+    static void Virtualize(ListBox list)
+    {
+        VirtualizingPanel.SetIsVirtualizing(list, true);
+        VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling);
+        VirtualizingPanel.SetCacheLength(list, new VirtualizationCacheLength(0));
+    }
 
     public static async Task HistoryAsync(MainWindow owner, string repo, string path, string? rev)
     {
@@ -24,15 +41,38 @@ static class FileWindow
         var list = new ListBox
         {
             ItemsSource = items.Select(i => new HistoryItem(i.Commit, i.File)).ToList(),
-            ItemTemplate = Template("<StackPanel ToolTip=\"{Binding File.Tip}\"><TextBlock Text=\"{Binding Commit.Subject}\" TextTrimming=\"CharacterEllipsis\"/><TextBlock Text=\"{Binding Info}\" FontSize=\"11\" Foreground=\"#5B6875\"/></StackPanel>"),
+            ItemTemplate = Template("<StackPanel ToolTip=\"{Binding File.Tip}\" Margin=\"0,1\"><TextBlock Text=\"{Binding Commit.Subject}\" Foreground=\"{DynamicResource Ink}\" TextTrimming=\"CharacterEllipsis\"/><TextBlock Text=\"{Binding Info}\" FontSize=\"11.5\" Margin=\"0,2,0,0\" Foreground=\"{DynamicResource Muted}\" TextTrimming=\"CharacterEllipsis\"/></StackPanel>"),
         };
+        Virtualize(list);
         list.SelectionChanged += (_, _) => { if (list.SelectedItem is HistoryItem h) diff.Show(repo, h.File); };
         list.MouseDoubleClick += (_, _) => { if (list.SelectedItem is HistoryItem h) _ = owner.JumpToAsync(h.Commit.Hash!); };
+
+        var header = new Border
+        {
+            Background = Draw.Res("HeaderBg"),
+            BorderBrush = Draw.Res("Line"),
+            BorderThickness = new(0, 0, 0, 1),
+            Padding = new(12, 7, 12, 7),
+            Child = new TextBlock
+            {
+                Text = $"共 {items.Count:N0} 筆紀錄（雙擊可跳到分支圖）",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Draw.Res("InkSecondary"),
+            },
+        };
+        var left = new DockPanel { Background = Draw.Res("Surface") };
+        DockPanel.SetDock(header, Dock.Top);
+        left.Children.Add(header);
+        left.Children.Add(list);
+
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new() { Width = new(360) }); grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto }); grid.ColumnDefinitions.Add(new());
-        var split = new GridSplitter { Width = 4 };
+        grid.ColumnDefinitions.Add(new() { Width = new(360), MinWidth = 220 });
+        grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new() { MinWidth = 240 });
+        var split = new GridSplitter { Width = 5 };
         Grid.SetColumn(split, 1); Grid.SetColumn(diff, 2);
-        grid.Children.Add(list); grid.Children.Add(split); grid.Children.Add(diff);
+        grid.Children.Add(left); grid.Children.Add(split); grid.Children.Add(diff);
         Make(owner, $"檔案歷史：{path}（{items.Count} 筆，雙擊可跳到分支圖）", grid).Show();
         list.SelectedIndex = 0;
     }
@@ -42,13 +82,41 @@ static class FileWindow
         var lines = await Git.BlameAsync(repo, path, rev, default);
         var list = new ListBox
         {
-            ItemsSource = lines, FontFamily = (FontFamily)Application.Current.Resources["Mono"],
-            ItemTemplate = Template("<StackPanel Orientation=\"Horizontal\" ToolTip=\"{Binding Summary}\"><TextBlock Width=\"290\" Text=\"{Binding Info}\" Foreground=\"#5B6875\" TextTrimming=\"CharacterEllipsis\"/><TextBlock Width=\"52\" TextAlignment=\"Right\" Text=\"{Binding No}\" Foreground=\"#5B6875\" Margin=\"0,0,14,0\"/><TextBlock Text=\"{Binding Text}\"/></StackPanel>"),
+            ItemsSource = lines,
+            FontFamily = (FontFamily)Application.Current.Resources["Mono"],
+            ItemTemplate = Template("<StackPanel Orientation=\"Horizontal\" ToolTip=\"{Binding Summary}\">"
+                + "<TextBlock Width=\"290\" Padding=\"10,0,8,0\" Text=\"{Binding Info}\" FontSize=\"12\" Foreground=\"{DynamicResource Muted}\" VerticalAlignment=\"Center\" TextTrimming=\"CharacterEllipsis\"/>"
+                + "<Border Width=\"58\" Background=\"{DynamicResource DiffGutterBg}\" BorderBrush=\"{DynamicResource DiffGutterLine}\" BorderThickness=\"1,0,1,0\" Padding=\"0,0,8,0\">"
+                + "<TextBlock TextAlignment=\"Right\" Text=\"{Binding No}\" FontSize=\"11.5\" Foreground=\"{DynamicResource Muted}\" VerticalAlignment=\"Center\"/>"
+                + "</Border>"
+                + "<TextBlock Text=\"{Binding Text}\" Margin=\"10,0,12,0\" VerticalAlignment=\"Center\"/>"
+                + "</StackPanel>"),
         };
+        Virtualize(list);
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Auto);
-        list.ItemContainerStyle = new Style(typeof(ListBoxItem), (Style)Application.Current.Resources["Row"]) { Setters = { new Setter(Control.PaddingProperty, new Thickness(8, 0, 8, 0)) } };
+        list.ItemContainerStyle = new Style(typeof(ListBoxItem), (Style)Application.Current.Resources["Row"])
+        {
+            Setters = { new Setter(Control.PaddingProperty, new Thickness(0)), new Setter(FrameworkElement.HeightProperty, 20.0) },
+        };
         list.MouseDoubleClick += (_, _) => { if (list.SelectedItem is BlameLine l && l.Hash.Any(c => c != '0')) _ = owner.JumpToAsync(l.Hash); };
-        Make(owner, $"Blame：{path}（雙擊可跳到分支圖）", list).Show();
+
+        var colHeader = new StackPanel { Orientation = Orientation.Horizontal };
+        colHeader.Children.Add(new TextBlock { Width = 290, Padding = new(10, 0, 8, 0), Text = "提交資訊（雙擊可跳到分支圖）", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Draw.Res("InkSecondary"), VerticalAlignment = VerticalAlignment.Center });
+        colHeader.Children.Add(new TextBlock { Width = 58, Padding = new(0, 0, 8, 0), Text = "行號", TextAlignment = TextAlignment.Right, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Draw.Res("InkSecondary"), VerticalAlignment = VerticalAlignment.Center });
+        colHeader.Children.Add(new TextBlock { Margin = new(10, 0, 0, 0), Text = "內容", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Draw.Res("InkSecondary"), VerticalAlignment = VerticalAlignment.Center });
+        var headerBar = new Border
+        {
+            Background = Draw.Res("HeaderBg"),
+            BorderBrush = Draw.Res("Line"),
+            BorderThickness = new(0, 0, 0, 1),
+            Padding = new(0, 6, 0, 6),
+            Child = colHeader,
+        };
+        var root = new DockPanel { Background = Draw.Res("Surface") };
+        DockPanel.SetDock(headerBar, Dock.Top);
+        root.Children.Add(headerBar);
+        root.Children.Add(list);
+        Make(owner, $"Blame：{path}（雙擊可跳到分支圖）", root).Show();
     }
 
     sealed record HistoryItem(CommitRow Commit, FileChange File)
@@ -83,10 +151,22 @@ static class RebaseWindow
         var items = new ObservableCollection<Line>(log.AsEnumerable().Reverse().Select(c => new Line(c.Hash, c.Message)));
         var list = new ListBox
         {
-            ItemsSource = items, Height = 300,
-            ItemTemplate = (DataTemplate)XamlReader.Parse("<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><DockPanel><ComboBox Width=\"215\" ItemsSource=\"{Binding Choices}\" SelectedIndex=\"{Binding Action}\"/><TextBlock Text=\"{Binding ShortHash}\" FontFamily=\"Consolas\" Margin=\"10,0\" VerticalAlignment=\"Center\"/><TextBlock Text=\"{Binding Subject}\" VerticalAlignment=\"Center\" TextTrimming=\"CharacterEllipsis\"/></DockPanel></DataTemplate>"),
+            ItemsSource = items,
+            Height = 300,
+            ItemTemplate = (DataTemplate)XamlReader.Parse("<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><DockPanel Margin=\"0,1\"><ComboBox Width=\"220\" FontSize=\"12\" ItemsSource=\"{Binding Choices}\" SelectedIndex=\"{Binding Action}\"/><TextBlock Text=\"{Binding ShortHash}\" FontFamily=\"{DynamicResource Mono}\" FontSize=\"12\" Foreground=\"{DynamicResource Muted}\" Margin=\"12,0\" VerticalAlignment=\"Center\"/><TextBlock Text=\"{Binding Subject}\" VerticalAlignment=\"Center\" TextTrimming=\"CharacterEllipsis\"/></DockPanel></DataTemplate>"),
         };
-        var message = new TextBox { AcceptsReturn = true, Height = 110, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        VirtualizingPanel.SetIsVirtualizing(list, true);
+        VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling);
+        VirtualizingPanel.SetCacheLength(list, new VirtualizationCacheLength(0));
+
+        var message = new TextBox
+        {
+            AcceptsReturn = true,
+            Height = 110,
+            Padding = new(8, 6, 8, 6),
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
         list.SelectionChanged += (_, _) => message.Text = (list.SelectedItem as Line)?.Message ?? "";
         message.TextChanged += (_, _) =>
         {
@@ -94,34 +174,122 @@ static class RebaseWindow
             l.Message = message.Text;
             if (l.Action == 0) { l.Action = 1; items[items.IndexOf(l)] = l; list.SelectedItem = l; } // 動手改訊息就自動切成「改訊息」
         };
-        Button B(string t, Action a) { var b = new Button { Content = t, Margin = new(0, 0, 6, 0) }; b.Click += (_, _) => a(); return b; }
+        Button B(string t, Action a) { var b = new Button { Content = t, Margin = new(0, 0, 8, 0) }; b.Click += (_, _) => a(); return b; }
         void Move(int d) { int i = list.SelectedIndex, j = i + d; if (i >= 0 && j >= 0 && j < items.Count) { items.Move(i, j); list.SelectedIndex = j; } }
-        var error = new TextBlock { Foreground = Draw.Brush("#B3261E"), TextWrapping = TextWrapping.Wrap };
-        var w = new Window { Title = "整理 commit", Owner = owner, Width = 780, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner, FontFamily = owner.FontFamily, FontSize = 13, Background = Brushes.White, ShowInTaskbar = false };
+
+        var error = new TextBlock { Foreground = Draw.Res("Danger"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
+        var errorBox = new Border
+        {
+            Background = Draw.Res("DangerSoft"),
+            BorderBrush = Draw.Res("DangerBorder"),
+            BorderThickness = new(1),
+            CornerRadius = new(4),
+            Padding = new(10, 7, 10, 7),
+            Margin = new(0, 10, 0, 0),
+            Visibility = Visibility.Collapsed,
+            Child = error,
+        };
+        var w = new Window
+        {
+            Title = "整理 commit",
+            Owner = owner,
+            Width = 800,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            FontFamily = owner.FontFamily,
+            FontSize = 13,
+            Foreground = Draw.Res("Ink"),
+            Background = Draw.Res("Surface"),
+            UseLayoutRounding = true,
+            ShowInTaskbar = false,
+        };
         List<RebaseStep> Steps() => items.Reverse().Select(l => new RebaseStep(l.Hash, (RebaseAction)l.Action, l.Message.Trim())).ToList();
         var run = B("開始整理", () =>
         {
             var s = Steps();
-            if (s.FirstOrDefault(x => x.Action != RebaseAction.Drop)?.Action is RebaseAction.Squash or RebaseAction.Fixup) error.Text = "最下面（最舊）的一筆沒有更舊的可以併入，請改成保留。";
-            else if (s.Any(x => x.Action == RebaseAction.Reword && x.Message == "")) error.Text = "改訊息的 commit 不能是空白訊息。";
+            if (s.FirstOrDefault(x => x.Action != RebaseAction.Drop)?.Action is RebaseAction.Squash or RebaseAction.Fixup)
+            {
+                error.Text = "最下面（最舊）的一筆沒有更舊的可以併入，請改成保留。";
+                errorBox.Visibility = Visibility.Visible;
+            }
+            else if (s.Any(x => x.Action == RebaseAction.Reword && x.Message == ""))
+            {
+                error.Text = "改訊息的 commit 不能是空白訊息。";
+                errorBox.Visibility = Visibility.Visible;
+            }
             else w.DialogResult = true;
         });
-        var cancel = B("取消", () => { }); cancel.IsCancel = true;
-        var buttons = new DockPanel { Margin = new(0, 12, 0, 0) };
+        run.MinWidth = 92;
+        var cancel = B("取消", () => { });
+        cancel.IsCancel = true;
+        cancel.MinWidth = 84;
+        cancel.Margin = new(0);
+
+        var buttons = new DockPanel();
         var right = new StackPanel { Orientation = Orientation.Horizontal, Children = { run, cancel } };
         DockPanel.SetDock(right, Dock.Right);
         buttons.Children.Add(right);
         buttons.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { B("往上移（較新）", () => Move(-1)), B("往下移（較舊）", () => Move(1)) } });
-        w.Content = new StackPanel
+
+        var body = new StackPanel { Margin = new(20, 16, 20, 16) };
+        body.Children.Add(new TextBlock
         {
-            Margin = new(16),
-            Children =
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = Draw.Res("InkSecondary"),
+            Margin = new(0, 0, 0, pushed ? 8 : 10),
+            Text = "最新的在最上面。這些 commit 的 SHA 都會改變。",
+        });
+        if (pushed)
+        {
+            var warn = new DockPanel();
+            var icon = new TextBlock
             {
-                new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 8), Text = "最新的在最上面。這些 commit 的 SHA 都會改變。" + (pushed ? "其中有已經推送過的 commit，整理後要強制推送，其他人可能受影響。" : "") },
-                new Border { BorderBrush = Draw.Brush("#DCE1E6"), BorderThickness = new(1), Child = list },
-                new TextBlock { Text = "選取的 commit 訊息", Margin = new(0, 10, 0, 3) }, message, error, buttons,
-            },
+                Text = "\uE7BA",
+                FontFamily = (FontFamily)Application.Current.Resources["Icons"],
+                FontSize = 15,
+                Foreground = Draw.Res("WarningInk"),
+                Margin = new(0, 1, 8, 0),
+                VerticalAlignment = VerticalAlignment.Top,
+            };
+            DockPanel.SetDock(icon, Dock.Left);
+            warn.Children.Add(icon);
+            warn.Children.Add(new TextBlock
+            {
+                Text = "其中有已經推送過的 commit，整理後要強制推送，其他人可能受影響。",
+                Foreground = Draw.Res("WarningInk"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+            body.Children.Add(new Border
+            {
+                Background = Draw.Res("WarningBg"),
+                BorderBrush = Draw.Res("WarningBorder"),
+                BorderThickness = new(1),
+                CornerRadius = new(4),
+                Padding = new(10, 8, 10, 8),
+                Margin = new(0, 0, 0, 10),
+                Child = warn,
+            });
+        }
+        body.Children.Add(new Border { BorderBrush = Draw.Res("Line"), BorderThickness = new(1), CornerRadius = new(4), Child = list });
+        body.Children.Add(new TextBlock { Text = "選取的 commit 訊息", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Draw.Res("Ink"), Margin = new(0, 12, 0, 4) });
+        body.Children.Add(message);
+        body.Children.Add(errorBox);
+
+        var footer = new Border
+        {
+            Background = Draw.Res("PanelSubtle"),
+            BorderBrush = Draw.Res("Line"),
+            BorderThickness = new(0, 1, 0, 0),
+            Padding = new(20, 12, 20, 12),
+            Child = buttons,
         };
+        var root = new DockPanel { Background = Draw.Res("Surface") };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(footer);
+        root.Children.Add(body);
+        w.Content = root;
+
         list.SelectedIndex = 0;
         return w.ShowDialog() == true ? Steps() : null;
     }

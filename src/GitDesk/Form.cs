@@ -10,6 +10,7 @@ public sealed class Form(string title, string ok, string intro = "", bool danger
     sealed record Field(string Key, string Label, FrameworkElement Control, Func<object> Get, Action<object> Set);
     readonly List<Field> _fields = [];
     Func<Form, string?>? _check;
+    bool _hasOutput;
 
     /// <summary>自動化測試用來代替使用者填表；回傳 false 代表取消。</summary>
     internal static Func<Form, bool>? Auto;
@@ -27,7 +28,14 @@ public sealed class Form(string title, string ok, string intro = "", bool danger
     public Form Text(string key, string label, string value = "", bool multiline = false)
     {
         var b = new TextBox { Text = value };
-        if (multiline) { b.AcceptsReturn = true; b.Height = 110; b.TextWrapping = TextWrapping.Wrap; b.VerticalScrollBarVisibility = ScrollBarVisibility.Auto; }
+        if (multiline)
+        {
+            b.AcceptsReturn = true;
+            b.Height = 110;
+            b.Padding = new(8, 6, 8, 6);
+            b.TextWrapping = TextWrapping.Wrap;
+            b.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        }
         _fields.Add(new(key, label, b, () => multiline ? b.Text : b.Text.Trim(), v => b.Text = (string)v));
         return this;
     }
@@ -35,7 +43,18 @@ public sealed class Form(string title, string ok, string intro = "", bool danger
     /// <summary>唯讀的內容，例如 git 輸出。</summary>
     public Form Output(string text)
     {
-        var b = new TextBox { Text = text, IsReadOnly = true, MaxHeight = 320, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = (FontFamily)Application.Current.Resources["Mono"] };
+        _hasOutput = true;
+        var b = new TextBox
+        {
+            Text = text,
+            IsReadOnly = true,
+            MaxHeight = 320,
+            Padding = new(10, 8, 10, 8),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            FontFamily = (FontFamily)Application.Current.Resources["Mono"],
+        };
         _fields.Add(new("", "", b, () => b.Text, _ => { }));
         return this;
     }
@@ -75,31 +94,116 @@ public sealed class Form(string title, string ok, string intro = "", bool danger
             if (!Auto(this)) return false;
             return _check?.Invoke(this) is { } bad ? throw new InvalidOperationException(bad) : true;
         }
-        var panel = new StackPanel { Margin = new(18), Width = 440 };
-        if (intro != "") panel.Children.Add(new TextBlock { Text = intro, TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 6) });
+        var body = new StackPanel { Margin = new(20, 18, 20, 16), Width = _hasOutput ? 520 : 440 };
+        if (intro != "")
+        {
+            if (danger)
+            {
+                var warn = new DockPanel();
+                var icon = new TextBlock
+                {
+                    Text = "\uE7BA",
+                    FontFamily = (FontFamily)Application.Current.Resources["Icons"],
+                    FontSize = 16,
+                    Foreground = Draw.Res("Danger"),
+                    Margin = new(0, 2, 10, 0),
+                    VerticalAlignment = VerticalAlignment.Top,
+                };
+                DockPanel.SetDock(icon, Dock.Left);
+                warn.Children.Add(icon);
+                warn.Children.Add(new TextBlock { Text = intro, TextWrapping = TextWrapping.Wrap, LineHeight = 20, Foreground = Draw.Res("Ink") });
+                body.Children.Add(new Border
+                {
+                    Background = Draw.Res("DangerSoft"),
+                    BorderBrush = Draw.Res("DangerBorder"),
+                    BorderThickness = new(1),
+                    CornerRadius = new(4),
+                    Padding = new(12, 10, 12, 10),
+                    Margin = new(0, 0, 0, 6),
+                    Child = warn,
+                });
+            }
+            else
+            {
+                body.Children.Add(new TextBlock
+                {
+                    Text = intro,
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 20,
+                    Foreground = Draw.Res("InkSecondary"),
+                    Margin = new(0, 0, 0, 6),
+                });
+            }
+        }
         foreach (var f in _fields)
         {
-            if (f.Label != "") panel.Children.Add(new Label { Content = new TextBlock { Text = f.Label }, Target = f.Control, Padding = new(0, 8, 0, 3) });
+            if (f.Label != "")
+                body.Children.Add(new Label
+                {
+                    Content = new TextBlock { Text = f.Label, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Draw.Res("Ink") },
+                    Target = f.Control,
+                    Padding = new(0, 10, 0, 4),
+                });
             else f.Control.Margin = new(0, 10, 0, 0);
             System.Windows.Automation.AutomationProperties.SetName(f.Control, f.Label != "" ? f.Label : f.Key);
-            panel.Children.Add(f.Control);
+            body.Children.Add(f.Control);
         }
-        var error = new TextBlock { Foreground = Draw.Brush("#B3261E"), TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0) };
-        panel.Children.Add(error);
+
+        var error = new TextBlock { Foreground = Draw.Res("Danger"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
+        var errorBox = new Border
+        {
+            Background = Draw.Res("DangerSoft"),
+            BorderBrush = Draw.Res("DangerBorder"),
+            BorderThickness = new(1),
+            CornerRadius = new(4),
+            Padding = new(10, 7, 10, 7),
+            Margin = new(0, 12, 0, 0),
+            Visibility = Visibility.Collapsed,
+            Child = error,
+        };
+        body.Children.Add(errorBox);
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var footer = new Border
+        {
+            Background = Draw.Res("PanelSubtle"),
+            BorderBrush = Draw.Res("Line"),
+            BorderThickness = new(0, 1, 0, 0),
+            Padding = new(20, 12, 20, 12),
+            Child = row,
+        };
+        var root = new DockPanel { Background = Draw.Res("Surface") };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(footer);
+        root.Children.Add(body);
+
         var w = new Window
         {
-            Title = title, Owner = owner, Content = panel, SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, FontFamily = owner.FontFamily, FontSize = 13, Background = Brushes.White,
+            Title = title,
+            Owner = owner,
+            Content = root,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false,
+            FontFamily = owner.FontFamily,
+            FontSize = 13,
+            Foreground = Draw.Res("Ink"),
+            Background = Draw.Res("Surface"),
+            UseLayoutRounding = true,
         };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 12, 0, 0) };
         // 危險操作不設成 Enter 預設鍵
-        var yes = new Button { Content = ok, IsDefault = !danger, MinWidth = 84 };
-        if (danger) yes.Foreground = Draw.Brush("#B3261E");
-        yes.Click += (_, _) => { if (_check?.Invoke(this) is { } msg) error.Text = msg; else w.DialogResult = true; };
+        var yes = new Button { Content = ok, IsDefault = !danger, MinWidth = 88 };
+        if (danger && Application.Current?.TryFindResource("DangerButton") is Style dangerStyle) yes.Style = dangerStyle;
+        yes.Click += (_, _) =>
+        {
+            if (_check?.Invoke(this) is { } msg) { error.Text = msg; errorBox.Visibility = Visibility.Visible; }
+            else w.DialogResult = true;
+        };
         row.Children.Add(yes);
-        if (ok != "關閉") row.Children.Add(new Button { Content = "取消", IsCancel = true, MinWidth = 84, Margin = new(8, 0, 0, 0) });
+        if (ok != "關閉") row.Children.Add(new Button { Content = "取消", IsCancel = true, MinWidth = 88, Margin = new(8, 0, 0, 0) });
         else yes.IsCancel = true;
-        panel.Children.Add(row);
+
         w.Loaded += (_, _) => (_fields.Select(f => f.Control).OfType<TextBox>().FirstOrDefault(t => !t.IsReadOnly) as UIElement ?? (danger ? row.Children[^1] : yes)).Focus();
         return w.ShowDialog() == true;
     }
