@@ -317,4 +317,34 @@ public sealed class UiTests
         }
         finally { Updater.Latest = old; w.Close(); }
     });
+
+    [Fact]
+    public Task Issue_links() => OnUi(async () =>
+    {
+        using var r = new TempRepo(true);
+        r.Run("remote", "set-url", "origin", "https://git.example.invalid/team/app.git");
+        r.Write("a", "1\n"); r.Commit("沒有編號"); r.Write("a", "2\n"); r.Commit("#12 修正匯出\n\n第二行\nSee merge request team/app!45");
+        var d = new Driver(r); var w = d.W; var opened = new List<string>(); var old = MainWindow.Browse; MainWindow.Browse = opened.Add;
+        static List<string> Names(System.Collections.IEnumerable items) => items.OfType<MenuItem>().Select(m => ((TextBlock)m.Header).Text).Where(t => t.StartsWith("開啟 ")).ToList();
+        try
+        {
+            w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle(); w.HistoryMode.IsChecked = true;
+            var c = d.Rows.Single(x => x.Subject == "#12 修正匯出");
+
+            // 還沒選過：選單先有標題的編號，再補上內文的，不會重複
+            w.CommitList.SelectedItem = d.Rows.Single(x => x.Subject == "沒有編號"); await d.Settle();
+            Assert.Empty(w.CommitDetail.Links); Assert.Equal(["開啟 issue #12"], Names(w.CommitItems([c]).ToList()));
+            var m = new ContextMenu(); foreach (var i in w.CommitItems([c])) m.Items.Add(i);
+            await w.AddLinkItemsAsync(m, c.Hash!); Assert.Equal(["開啟 issue #12", "開啟 MR !45"], Names(m.Items));
+
+            // 選了之後內容區的編號可以點，文字照原樣可以複製
+            w.CommitList.SelectedItem = c; await d.Settle();
+            Assert.Equal(["開啟 issue #12", "開啟 MR !45"], Names(w.CommitItems([c]).ToList()));
+            Assert.Equal(["#12", "!45"], w.CommitDetail.Links.Select(l => w.CommitDetail.Text.Substring(l.Start, l.Length)));
+            w.CommitDetail.Open(w.CommitDetail.Links[0].Url); await d.Commit("#12 修正匯出", "開啟 MR !45");
+            Assert.Equal(["https://git.example.invalid/team/app/-/issues/12", "https://git.example.invalid/team/app/-/merge_requests/45"], opened);
+            w.CommitDetail.SelectAll(); Assert.StartsWith("#12 修正匯出\n\n第二行\nSee merge request team/app!45\n", w.CommitDetail.SelectedText.ReplaceLineEndings("\n"));
+        }
+        finally { MainWindow.Browse = old; w.Close(); }
+    });
 }

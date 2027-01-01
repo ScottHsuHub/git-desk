@@ -63,6 +63,8 @@ public partial class MainWindow : Window
         (MinWidth, MinHeight) = (Math.Min(MinWidth, area.Width), Math.Min(MinHeight, area.Height));
         (Width, Height) = (Math.Min(Width, area.Width), Math.Min(Height, area.Height));
         WorkDiff.Apply = HistoryDiff.Apply = (title, args, patch) => Do(title, [args], patch);
+        CommitDetail.Find = FindLinks;
+        CommitDetail.Open = url => Fire(() => OpenWeb(url));
         TabStrip.ItemsSource = _tabs;
         PreviewKeyDown += Window_KeyDown;
         Loaded += (_, _) => { _repos = _settings.Repos.Select(e => new RepoItem(e)).ToList(); RestoreTabs(); ShowRepos(); };

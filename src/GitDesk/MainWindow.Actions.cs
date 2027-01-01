@@ -294,7 +294,30 @@ public partial class MainWindow
         }
     }
 
-    void CommitMenu_Opened(object s, RoutedEventArgs e) => Fill((ContextMenu)s, CommitItems(CommitList.SelectedItems.Cast<CommitRow>().ToList()));
+    void CommitMenu_Opened(object s, RoutedEventArgs e)
+    {
+        var m = (ContextMenu)s;
+        var picked = CommitList.SelectedItems.Cast<CommitRow>().ToList();
+        Fill(m, CommitItems(picked));
+        if (picked is [{ Hash: { } h }] && _message?.Hash != h) Fire(() => AddLinkItemsAsync(m, h));
+    }
+
+    /// <summary>直接按右鍵時訊息內文還沒讀到，先開選單，再把內文裡的編號補在最下面。</summary>
+    internal async Task AddLinkItemsAsync(ContextMenu m, string hash)
+    {
+        var text = await Git.RunAsync(_repo!.Path, default, "log", "-1", "--no-show-signature", "--encoding=UTF-8", "--format=%B", hash);
+        var shown = m.Items.OfType<MenuItem>().Select(i => i.Tag).ToHashSet();
+        foreach (var i in LinkItems(text).Where(i => !shown.Contains(i.Tag))) m.Items.Add(i);
+    }
+
+    List<TextLink> FindLinks(string text) => Links.Find(text, _snap is null ? null : WebBase(), name => _repos.Any(r => r.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
+
+    IEnumerable<MenuItem> LinkItems(string text) => FindLinks(text).Where(l => l.Title is not null).DistinctBy(l => l.Url).Select(l =>
+    {
+        var i = Item("開啟 " + l.Title, () => Fire(() => OpenWeb(l.Url)));
+        (i.Tag, i.ToolTip) = (l.Url, l.Url);
+        return i;
+    });
 
     internal IEnumerable<object> CommitItems(List<CommitRow> picked)
     {
@@ -332,6 +355,7 @@ public partial class MainWindow
             Act("匯出這個版本的檔案（zip）…", () => ArchiveAsync(c)),
             new Separator(),
             Item("複製 SHA", () => Ui.Copy(c.Hash!)), Item("複製訊息", () => Ui.Copy(c.Subject)), Act("在網頁開啟", () => OpenCommitPage(c)),
+            .. LinkItems(_message is { } msg && msg.Hash == c.Hash ? msg.Text : c.Subject),
         ];
     }
 
@@ -534,9 +558,11 @@ public partial class MainWindow
     Task OpenWeb(string? url)
     {
         if (url is null) StatusText.Text = "這個專案沒有可以開啟的網址";
-        else Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        else Browse(url);
         return Task.CompletedTask;
     }
+    /// <summary>用瀏覽器開啟；測試會換掉。</summary>
+    internal static Action<string> Browse = url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     static bool IsGitHub(string url) => new Uri(url).Host.Equals("github.com", StringComparison.OrdinalIgnoreCase);
     void Web_Click(object s, RoutedEventArgs e) => Fire(() => OpenWeb(WebBase()));
     Task OpenCommitPage(CommitRow c) => OpenWeb(WebBase() is { } u ? IsGitHub(u) ? $"{u}/commit/{c.Hash}" : $"{u}/-/commit/{c.Hash}" : null);

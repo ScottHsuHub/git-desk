@@ -27,6 +27,7 @@ dotnet run --project src\GitDesk -c Release
 | 分支樹 | 本機、遠端、標籤、Stash、worktree、子模組；單擊跳到 commit，雙擊切換分支，右鍵是全部操作 |
 | 歷史與分支圖 | 所有分支的線圖，捲到底自動接著載入；可搜尋訊息、作者、路徑、程式內容、SHA；選兩筆會比較差異 |
 | commit 右鍵 | 建分支、標籤、切換、合併、rebase、整理 commit（互動式 rebase）、重設、cherry-pick、revert、匯出 patch／zip、網頁開啟 |
+| issue 連結 | commit 訊息裡的 `#12`、`feature/#12`、`群組/專案!45`、網址可以點，右鍵選單也有。網址依遠端位置推出來，GitHub 和 GitLab 的格式不同 |
 | 工作區 | 暫存／取消／捨棄整個檔案或選取的行（選 `@@` 列等於整段）、commit、amend、完成後 Push |
 | 檔案右鍵 | 檔案歷史、blame、外部比較、還原成某版本、另存、.gitignore、停止追蹤、解衝突選一邊 |
 | 更多 | Reflog、套用 patch、worktree、建立 MR、姓名與 Email 設定、gc |
@@ -44,6 +45,7 @@ dotnet run --project src\GitDesk -c Release
 | `Git.cs` | 執行 git 的唯一入口。`Run*` 只讀；會改動 repo 的都走 `ExecAsync` |
 | `History.cs` | commit、分支狀態、blame，以及分支圖排線 `GraphBuilder` |
 | `DiffReader.cs`、`Patch.cs` | 分段讀 diff；部分暫存的 patch，全程處理原始位元組 |
+| `Links.cs` | 找出訊息裡的 issue、MR 編號與網址 |
 | `Ops.cs` | 多步驟或要特別小心的寫入操作、錯誤訊息的白話說明 |
 | `Updater.cs` | 查 GitHub Release、下載並核對、啟動安裝檔；畫面在 `MainWindow.Update.cs` |
 | `MainWindow.*.cs` | `History` 歷史與分支樹、`Work` 工作區、`Actions` 選單與對話框 |
@@ -77,6 +79,7 @@ src\GitDesk\bin\Release\net10.0-windows\GitDesk.exe --bench <repo> <commit> <輸
 ## 還沒有的功能與已知限制
 
 - 沒有 Git-flow 按鈕、Git LFS 管理、bisect、自訂動作、語法上色、拖曳合併、深色主題、檔案樹狀檢視。
+- 像 `TKT#12` 這種前面緊接英數字的編號，只有前面是清單裡的專案名稱才會變成連結，避免把其他系統的單號連錯。
 - 含合併 commit 的範圍不能用「整理 commit」。
 - 改名的檔案、未追蹤的檔案只能整個暫存，不能只暫存幾行。
 - 只有換行格式不同的行，看起來會是兩行一樣的內容。

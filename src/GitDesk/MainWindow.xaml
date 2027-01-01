@@ -334,7 +334,13 @@
                   <Grid Grid.Row="2">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="360" MinWidth="200"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*" MinWidth="200"/></Grid.ColumnDefinitions>
                     <DockPanel Background="{StaticResource Surface}">
-                      <TextBox x:Name="CommitDetail" DockPanel.Dock="Top" IsReadOnly="True" Background="{StaticResource PanelSubtle}" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Line}" Padding="12,8" TextWrapping="Wrap" MaxHeight="135" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="commit 內容"/>
+                      <local:LinkText x:Name="CommitDetail" TextWrapping="Wrap" DockPanel.Dock="Top" Background="{StaticResource PanelSubtle}" Foreground="{StaticResource Ink}" SelectionBrush="{StaticResource Accent}" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Line}" Padding="12,8" MaxHeight="135" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="commit 內容">
+                        <local:LinkText.Template>
+                          <ControlTemplate TargetType="local:LinkText">
+                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"><Grid><ScrollViewer x:Name="PART_ContentHost" Focusable="False" VerticalScrollBarVisibility="Auto"/><local:LinkLayer x:Name="PART_Links"/></Grid></Border>
+                          </ControlTemplate>
+                        </local:LinkText.Template>
+                      </local:LinkText>
                       <Border DockPanel.Dock="Top" Background="{StaticResource HeaderBg}" BorderBrush="{StaticResource LineSubtle}" BorderThickness="0,0,0,1" Padding="10,6">
                         <DockPanel>
                           <TextBlock x:Name="FileHeader" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource InkSecondary}" VerticalAlignment="Center" Margin="0,0,10,0"/>

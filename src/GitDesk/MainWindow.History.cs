@@ -260,6 +260,9 @@ public partial class MainWindow
         return LoadFilesAsync($"{x.Name}  {x.Date:yyyy-MM-dd HH:mm}\n{x.Message}", ct => Git.CommitFilesAsync(_repo!.Path, x.Commit, ct));
     }
 
+    /// <summary>目前顯示的 commit 的完整訊息，右鍵選單找編號時用。</summary>
+    (string Hash, string Text)? _message;
+
     Task LoadCommitAsync(CommitRow c)
     {
         if (c.Hash is null) return LoadFilesAsync("未提交的變更\n要暫存或 commit 請到「工作區」。", _ => Task.FromResult(_snap!.Status.Files));
@@ -270,6 +273,7 @@ public partial class MainWindow
             var files = await Git.CommitFilesAsync(path, c.Hash, ct);
             var f = (await body).Split('\x1f');
             ct.ThrowIfCancellationRequested();
+            _message = (c.Hash, f[0]);
             CommitDetail.Text = $"{f[0].Trim()}\n\n{c.Hash}\n作者：{c.Author} <{c.Email}>　{c.DateText}"
                 + (f[1] != c.Author ? $"\n提交者：{f[1]}　{f[2].Trim()[..16]}" : "") + (c.Parents.Length > 1 ? $"\n合併自：{string.Join("、", c.Parents.Select(p => p[..8]))}（檔案清單和第一個比較）" : "");
             return files;
