@@ -108,6 +108,16 @@ public class AgentsTests
         Assert.Equal([("你", "［附檔］a b.png\n\n問題"), ("Codex", "答案")], scan.Read(all["t1"]).Talk.Select(t => (t.Who, t.Text)));
         Assert.Equal(before, Directory.GetFiles(f.Codex).Length); // 只讀：不能留下檔案
 
+        // 副本：前面的對話在原本的 session 裡，複製之後原本又聊的不算；原本的不見了就只顯示自己的
+        string Roll(string name, object payload) { var p = Path.Combine(f.Codex, name); File.WriteAllText(p, FakeAgents.J(new { type = "session_meta", payload }) + "\n{}"); return p; }
+        string Msg(string id, int n, bool me) => $"('{id}','" + (me ? $"{{\"type\":\"userMessage\",\"content\":[{{\"type\":\"text\",\"text\":\"{id} 問 {n}\"}}]}}','userMessage'" : $"{{\"type\":\"agentMessage\",\"text\":\"{id} 答 {n}\"}}','agentMessage'") + $",{n},{n})";
+        string a = Roll("a.jsonl", new { id = "a" }), b = Roll("b.jsonl", new { forked_from_id = "a", forked_from_ordinal_exclusive = 3 }), c = Roll("c.jsonl", new { forked_from_id = "b", forked_from_ordinal_exclusive = 11 }), lost = Roll("l.jsonl", new { forked_from_id = "nobody", forked_from_ordinal_exclusive = 9 }), full = Roll("f.jsonl", new { forked_from_id = "a" });
+        using (var w = Sqlite.Create(Path.Combine(f.Codex, "state_5.sqlite"))) { w.Query("alter table threads add column rollout_path text"); foreach (var (id, p) in new[] { ("a", a), ("b", b), ("c", c), ("l", lost), ("f", full), ("m", "沒有這個檔") }) w.Query($"insert into threads values('{id}','{cwd}','{id}',null,{now},0,null,null,'{p}')"); }
+        using (var w = Sqlite.Create(Path.Combine(f.Codex, "thread_history_1.sqlite"))) w.Query("insert into thread_items values" + string.Join(",", Msg("a", 1, true), Msg("a", 2, false), Msg("a", 5, true), Msg("b", 10, true), Msg("b", 11, false), Msg("c", 20, true), Msg("l", 20, true), Msg("f", 1, true), Msg("m", 1, true)));
+        all = scan.Scan().ToDictionary(s => s.Id); string[] Said(string id) => scan.Read(all[id]).Talk.Select(t => t.Text).ToArray();
+        Assert.Equal(["a 問 1", "a 答 2", "b 問 10", "c 問 20"], Said("c")); Assert.Equal(["a 問 1", "a 答 2", "a 問 5"], Said("a")); Assert.Equal(["l 問 20"], Said("l")); Assert.Equal(["f 問 1"], Said("f")); Assert.Equal(["m 問 1"], Said("m"));
+        using (var w = Sqlite.Create(Path.Combine(f.Codex, "state_5.sqlite"))) w.Query("alter table threads drop column rollout_path");
+
         // 還沒寫回主檔的新紀錄也要看得到
         using (var w = Sqlite.Create(Path.Combine(f.Codex, "state_5.sqlite"))) { w.Query("pragma journal_mode=wal"); w.Query($"insert into threads values('t3','{cwd}','新的',null,{now + 1},0,null,null)"); Assert.Contains(scan.Scan(), s => s.Id == "t3"); }
         // 格式改版：說讀不到，不能讓程式出錯，Claude 的也照常

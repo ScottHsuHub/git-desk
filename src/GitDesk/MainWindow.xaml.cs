@@ -87,7 +87,9 @@ public partial class MainWindow : Window
         Closing += (_, e) =>
         {
             if (_op is not null && !Form.Confirm(this, "還有操作在執行", "現在關閉會中斷正在執行的 git 操作。", "仍要關閉", true)) { e.Cancel = true; return; }
+            if (_asks.Keys.Any(a => a.Running) && !Form.Confirm(this, "還在等回答", "現在關閉會停止還沒回答完的提問。", "仍要關閉", true)) { e.Cancel = true; return; }
             _op?.Cancel();
+            StopAsks();
         };
     }
 

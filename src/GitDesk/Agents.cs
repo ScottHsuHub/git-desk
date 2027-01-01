@@ -11,7 +11,8 @@ public enum AgentState { Closed, Idle, Waiting, Working }
 
 /// <param name="Repos">這個 session 在哪些專案工作；worktree 會算到主專案。</param>
 /// <param name="Stamp">內容有沒有變的依據。</param>
-public sealed record AgentSession(string Tool, string Id, string Title, string Cwd, string[] Repos, string Branch, AgentState State, DateTime Updated, DateTime Started, bool Archived, string Stamp, string File = "", string Model = "");
+/// <param name="Headless">用指令問出來的，不會有視窗開著它。</param>
+public sealed record AgentSession(string Tool, string Id, string Title, string Cwd, string[] Repos, string Branch, AgentState State, DateTime Updated, DateTime Started, bool Archived, string Stamp, string File = "", string Model = "", bool Headless = false);
 public sealed record AgentStep(string Text, AgentState State);
 public sealed record AgentTurn(string Who, string Text, DateTime? At);
 /// <param name="Doing">最近一個動作。</param>
@@ -20,7 +21,7 @@ public sealed record AgentDetail(List<AgentStep> Steps, string Doing, List<Agent
 /// <summary>讀 Claude Code 和 Codex 留在這台電腦的紀錄。只讀檔案，不啟動它們，也不連網。</summary>
 public sealed partial class AgentScanner(string claude, string codex)
 {
-    const int HeadBytes = 256 << 10, DetailBytes = 4 << 20, MaxTalk = 20, MaxText = 2000;
+    const int HeadBytes = 256 << 10, DetailBytes = 4 << 20, MaxTalk = 20, MaxText = 2000, MaxLast = 20_000;
 
     /// <summary>程式用的那一個；測試會換成假資料夾。</summary>
     internal static AgentScanner Default { get; set; } = new(
@@ -193,8 +194,8 @@ public sealed partial class AgentScanner(string claude, string codex)
                 if (Str(p, "type") == "text" && Str(p, "text").Trim() is { Length: > 0 } text)
                 {
                     // 同一次回覆會拆成好幾段紀錄
-                    if (talk.Count > 0 && talk[^1].Who == "Claude") talk[^1] = talk[^1] with { Text = Cut(talk[^1].Text + "\n\n" + text, fromEnd: true), At = At(o) };
-                    else talk.Add(new("Claude", Cut(text), At(o)));
+                    if (talk.Count > 0 && talk[^1].Who == "Claude") talk[^1] = talk[^1] with { Text = CutLast(talk[^1].Text + "\n\n" + text), At = At(o) };
+                    else talk.Add(new("Claude", CutLast(text), At(o)));
                 }
                 if (Str(p, "type") != "tool_use" || !p.TryGetProperty("input", out var input) || input.ValueKind != JsonValueKind.Object) continue;
                 var tool = Str(p, "name");
@@ -202,7 +203,9 @@ public sealed partial class AgentScanner(string claude, string codex)
                 else doing = Describe(tool, input);
             }
         }
-        return new(stale ? [] : steps, doing, talk.TakeLast(MaxTalk).ToList());
+        talk = talk.TakeLast(MaxTalk).ToList();
+        for (int i = 0; i < talk.Count - 1; i++) talk[i] = talk[i] with { Text = Cut(talk[i].Text, fromEnd: talk[i].Who != "你") };
+        return new(stale ? [] : steps, doing, talk);
     }
 
     /// <summary>把步驟清單的更新套用上去；不是步驟清單的工具回傳 false。</summary>
@@ -229,7 +232,7 @@ public sealed partial class AgentScanner(string claude, string codex)
         return true;
     }
 
-    static string Describe(string tool, JsonElement input)
+    internal static string Describe(string tool, JsonElement input)
     {
         var what = new[] { "description", "file_path", "pattern", "query", "url", "skill", "command" }.Select(k => Line(Str(input, k))).FirstOrDefault(v => v != "") ?? "";
         var name = tool.StartsWith("mcp__", StringComparison.Ordinal) ? tool[(tool.LastIndexOf("__", StringComparison.Ordinal) + 2)..] : tool;
@@ -260,7 +263,7 @@ public sealed partial class AgentScanner(string claude, string codex)
             var updated = Time(Long(r, "updated_at_ms") is > 0 and var ms ? ms : Long(r, "updated_at"));
             bool on = running.TryGetValue(T("id"), out var since) && CodexAlive(since);
             list.Add(new("Codex", T("id"), new[] { T("name"), Request(T("title")), Request(T("preview")) }.Select(Line).FirstOrDefault(t => t != "") ?? "（沒有標題）", cwd, [Root(cwd)], T("git_branch"),
-                on ? AgentState.Working : AgentState.Closed, updated, on ? since : default, Long(r, "archived") != 0, $"{updated.Ticks}/{on}/{(on ? stamp : "")}", Model: T("model")));
+                on ? AgentState.Working : AgentState.Closed, updated, on ? since : default, Long(r, "archived") != 0, $"{updated.Ticks}/{on}/{(on ? stamp : "")}", File: T("rollout_path"), Model: T("model"), Headless: T("source") == "exec"));
         }
         _codex = (stamp, list);
         return list;
@@ -271,13 +274,22 @@ public sealed partial class AgentScanner(string claude, string codex)
         if (Newest("thread_history") is not { } history) return new([], "", []);
         using var h = Sqlite.OpenRead(history);
         var talk = new List<AgentTurn>();
-        foreach (var r in h.Query($"select item_json, created_at_ms from thread_items where thread_id = ? and item_type in ('userMessage', 'agentMessage') order by rollout_ordinal desc limit {MaxTalk}", s.Id))
+        // 副本只記複製之後的內容，之前的要到原本的那個找；副本也可能再被複製
+        var (id, file, before) = (s.Id, s.File, long.MaxValue);
+        for (int depth = 0; depth < 20 && id != "" && talk.Count < MaxTalk; depth++)
         {
-            using var doc = JsonDocument.Parse((string)r["item_json"]!);
-            var o = doc.RootElement;
-            bool me = Str(o, "type") == "userMessage";
-            var text = me ? Cut(Request(string.Join("\n", o.TryGetProperty("content", out var c) ? Parts(c).Select(p => Str(p, "text")) : []))) : Cut(Str(o, "text").Trim());
-            if (text != "") talk.Insert(0, new(me ? "你" : "Codex", text, Time(Long(r, "created_at_ms"))));
+            foreach (var r in h.Query($"select item_json, created_at_ms from thread_items where thread_id = ? and item_type in ('userMessage', 'agentMessage') and rollout_ordinal < {before} order by rollout_ordinal desc limit {MaxTalk - talk.Count}", id))
+            {
+                using var doc = JsonDocument.Parse((string)r["item_json"]!);
+                var o = doc.RootElement;
+                bool me = Str(o, "type") == "userMessage";
+                var text = me ? Cut(Request(string.Join("\n", o.TryGetProperty("content", out var c) ? Parts(c).Select(p => Str(p, "text")) : []))) : talk.Count == 0 ? CutLast(Str(o, "text").Trim()) : Cut(Str(o, "text").Trim(), fromEnd: true);
+                if (text != "") talk.Insert(0, new(me ? "你" : "Codex", text, Time(Long(r, "created_at_ms"))));
+            }
+            (id, before) = CopiedFrom(file);
+            if (id == "" || Newest("state") is not { } state) break;
+            using var db = Sqlite.OpenRead(state);
+            file = db.Query("select * from threads where id = ?", id).FirstOrDefault()?.GetValueOrDefault("rollout_path") as string ?? "";
         }
         var doing = "";
         if (s.State == AgentState.Working && h.Query("select item_json from thread_items where thread_id = ? and item_type in ('commandExecution', 'fileChange', 'mcpToolCall', 'webSearch') order by rollout_ordinal desc limit 1", s.Id) is [var last])
@@ -286,6 +298,19 @@ public sealed partial class AgentScanner(string claude, string codex)
             doing = Describe(Str(doc.RootElement, "type") switch { "commandExecution" => "執行指令", "fileChange" => "修改檔案", "webSearch" => "搜尋網頁", _ => Str(doc.RootElement, "tool") }, doc.RootElement);
         }
         return new([], doing, talk);
+    }
+
+    /// <summary>從哪個 session 的哪個位置複製來的，寫在紀錄檔的第一行。沒寫位置的舊格式會把內容整份帶過來，不用再找。</summary>
+    static (string Id, long Before) CopiedFrom(string file)
+    {
+        try
+        {
+            if (!File.Exists(file)) return ("", 0);
+            using var r = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            using var doc = JsonDocument.Parse(r.ReadLine() ?? "{}");
+            return doc.RootElement.TryGetProperty("payload", out var p) && Num(p, "forked_from_ordinal_exclusive") is > 0 and var at ? (Str(p, "forked_from_id"), at) : ("", 0);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return ("", 0); }
     }
 
     /// <summary>檔名帶版本號（state_5.sqlite），取最新的。</summary>
@@ -351,8 +376,8 @@ public sealed partial class AgentScanner(string claude, string codex)
         return (n == data.Length ? data : data[..n], whole);
     }
 
-    static IEnumerable<JsonElement> Parts(JsonElement a) => a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object) : [];
-    static string Str(JsonElement o, string k) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+    internal static IEnumerable<JsonElement> Parts(JsonElement a) => a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object) : [];
+    internal static string Str(JsonElement o, string k) => o.ValueKind == JsonValueKind.Object && o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
     static long Num(JsonElement o, string k) => o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long n) ? n : 0;
     static bool Flag(JsonElement o, string k) => o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
     static long Long(Dictionary<string, object?> r, string k) => r.GetValueOrDefault(k) as long? ?? 0;
@@ -360,7 +385,9 @@ public sealed partial class AgentScanner(string claude, string codex)
     /// <summary>秒或毫秒都收。</summary>
     static DateTime Time(long n) => DateTimeOffset.FromUnixTimeMilliseconds(n > 100_000_000_000 ? n : n * 1000).UtcDateTime;
     static string Line(string s) => s.Trim().Split('\n')[0].Trim() is var t && t.Length > 200 ? t[..200] + "…" : t;
-    static string Cut(string s, bool fromEnd = false) => s.Length <= MaxText ? s : fromEnd ? "…" + s[^MaxText..] : s[..MaxText] + "…";
+    internal static string Cut(string s, bool fromEnd = false) => s.Length <= MaxText ? s : fromEnd ? "…" + s[^MaxText..] : s[..MaxText] + "…";
+    /// <summary>最新一段是使用者正要讀的，留長一點；結論在後面，所以從前面省略。</summary>
+    internal static string CutLast(string s) => s.Length <= MaxLast ? s : "…" + s[^MaxLast..];
 
     /// <summary>拿掉程式自己加進對話的內容，只留使用者打的字。</summary>
     static string Clean(string s)

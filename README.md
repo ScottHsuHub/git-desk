@@ -30,6 +30,7 @@ dotnet run --project src\GitDesk -c Release
 | 復原 | 退回上一步：commit、切換、合併、Pull、rebase、重設、cherry-pick、revert、建立／刪除／改名本機分支。可以連續退，關掉程式就清空 |
 | 衝突預先檢查 | 合併、rebase、Pull 之前先試算，列出可能衝突的檔案，不動工作目錄 |
 | Claude、Codex session | 專案清單會標出有幾個 session 開著（藍色是執行中、黃色是等你回覆）。「Session」頁列出這個專案的 session，顯示步驟、正在做什麼和最近的對話；右鍵可以複製接續指令 |
+| 對 session 發問 | 在 Session 頁下方輸入問題（Ctrl+Enter 送出）接著問，或按「新提問」開新的。邊回答邊顯示，可以停止。**只會讀檔案，不會修改**；正開著的 session 會另開一份副本來問，原本的不受影響 |
 | commit 右鍵 | 建分支、標籤、切換、合併、rebase、整理 commit（互動式 rebase）、重設、cherry-pick、revert、匯出 patch／zip、網頁開啟 |
 | issue 連結 | commit 訊息裡的 `#12`、`feature/#12`、`群組/專案!45`、網址可以點，右鍵選單也有。網址依遠端位置推出來，GitHub 和 GitLab 的格式不同 |
 | 工作區 | 暫存／取消／捨棄整個檔案或選取的行（選 `@@` 列等於整段）、commit、amend、完成後 Push |
@@ -51,6 +52,7 @@ dotnet run --project src\GitDesk -c Release
 | `DiffReader.cs`、`Patch.cs` | 分段讀 diff；部分暫存的 patch，全程處理原始位元組 |
 | `Links.cs` | 找出訊息裡的 issue、MR 編號與網址 |
 | `Agents.cs`、`Sqlite.cs` | 讀 Claude Code 和 Codex 的 session 紀錄（只讀） |
+| `AgentAsk.cs` | 用 `claude`、`codex` 指令問一次：找指令、限制權限、邊讀輸出邊顯示；畫面在 `MainWindow.Ask.cs` |
 | `Undo.cs` | 比較操作前後的分支位置，算出怎麼退回去 |
 | `Palette.cs` | Ctrl+P 搜尋框 |
 | `Ops.cs` | 多步驟或要特別小心的寫入操作、錯誤訊息的白話說明 |
@@ -90,9 +92,14 @@ src\GitDesk\bin\Release\net10.0-windows\GitDesk.exe --bench <repo> <commit> <輸
 - 拖曳合併只在左側的分支樹，不能拖分支圖上的標籤。
 - rebase 的衝突檢查是用合併試算的，實際衝突的檔案可能不同。
 - 隱藏的分支如果有標籤指著，commit 還是會出現，要連標籤一起隱藏。
-- session 只讀 `%USERPROFILE%\.claude` 和 `.codex` 裡的紀錄（或 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`），不啟動 Claude 或 Codex，內容也不會傳出去。每 5 秒更新一次，縮到工作列時暫停。
+- session 只讀 `%USERPROFILE%\.claude` 和 `.codex` 裡的紀錄（或 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`）。沒有發問時，不會啟動 Claude 或 Codex，內容也不會傳出去。每 5 秒更新一次，縮到工作列時暫停。
 - 這些是它們的內部格式，改版後可能讀不到；讀不到時會在 Session 頁說明，其他功能不受影響。
 - 從上層資料夾開的 session，要在專案裡執行過指令或改過檔案，才會算在那個專案；其他的到「所有資料夾」看。在 Claude 桌面版封存的 session 仍會列出。Codex 沒有「已開啟」的狀態，也沒有步驟清單。
+- 發問用的是電腦上裝好、登入好的 `claude` 或 `codex` 指令，算在你自己的帳號和額度；問題和它讀到的檔案內容會照平常使用那樣送給它們的服務。對話越長，每問一次用得越多。
+- 發問只能讀。Claude 只開放讀檔和搜尋，不能執行指令；Codex 用唯讀沙箱；兩邊都不載入外部連接工具。要改檔案請用「複製接續指令」回到原本的工具。
+- 發問時不載入專案自己的 Claude 設定（包含 `CLAUDE.md` 和 hook），避免打開別人的專案就執行裡面的東西，所以回答可能不知道專案規則。
+- Codex 看不出 session 有沒有開著，只要 Codex 正在執行，就一律用副本來問。封存的 Codex 對話要先按「取消封存」才能問。帳號不能再用原本的模型時，會換成第一個可用的並說明。
+- 對話只列最近 20 段，最新的回答最多顯示 2 萬字；在段落上按右鍵可以複製。回答照原樣顯示，不會排版 Markdown。
 - 像 `TKT#12` 這種前面緊接英數字的編號，只有前面是清單裡的專案名稱才會變成連結，避免把其他系統的單號連錯。
 - 含合併 commit 的範圍不能用「整理 commit」。
 - 改名的檔案、未追蹤的檔案只能整個暫存，不能只暫存幾行。

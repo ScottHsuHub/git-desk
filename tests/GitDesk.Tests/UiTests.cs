@@ -247,6 +247,15 @@ public sealed class UiTests
         }
         static void Press(Window o, string text) => Find<Button>(o).First(b => b.Content as string == text).RaiseEvent(new(ButtonBase.ClickEvent));
 
+        var cmd = new FakeCommand([FakeCommand.Init("11111111-2222-3333-4444-555555555555"), FakeCommand.Done("好")]); AgentAsk.Find = _ => cmd.Exe;
+        await With("ask-new", o =>
+        {
+            Press(o, "發問"); Assert.True(o.IsVisible); Assert.Contains(Find<TextBlock>(o), t => t.Text == "請輸入問題"); Assert.False(cmd.Called);
+            Find<TextBox>(o).Single().Text = "第一行\n第二行"; Press(o, "發問"); return Task.CompletedTask;
+        }, () => d.Click(w.NewAsk));
+        for (int i = 0; i < 200 && w.StatusText.Text != "Claude 回答完了"; i++) await Task.Delay(50);
+        Assert.Equal(("Claude 回答完了", "第一行\n第二行"), (w.StatusText.Text, cmd.Input)); AgentAsk.Find = _ => null;
+
         await With("branch", o =>
         {
             Press(o, "建立分支"); Assert.True(o.IsVisible); // 沒填名稱，要留在原地顯示原因
@@ -533,6 +542,75 @@ public sealed class UiTests
     });
 
     [Fact]
+    public Task Ask_flow() => OnUi(async () =>
+    {
+        const string Shut = "11111111-2222-3333-4444-555555555555", Open = "22222222-2222-3333-4444-555555555555", Copy = "33333333-2222-3333-4444-555555555555", New = "44444444-2222-3333-4444-555555555555", Gone = "55555555-2222-3333-4444-555555555555", Half = "66666666-2222-3333-4444-555555555555";
+        using var r = new TempRepo(true); using var f = new FakeAgents(); AgentScanner.Default = f.Scanner; r.Write("a", "1\n"); r.Commit("one");
+        string At(int minutes) => DateTime.UtcNow.AddMinutes(minutes).ToString("o"); string Said(string text) => FakeAgents.J(new { type = "assistant", cwd = r.Dir, timestamp = At(0), message = new { role = "assistant", content = new[] { FakeAgents.Text(text) } } });
+        string[] Record(string q, string a) => [FakeAgents.J(FakeAgents.User(r.Dir, q, kind: null, at: At(0))), Said(a)];
+        var shut = f.Talk(r.Dir, Shut, FakeAgents.User(r.Dir, "先前的問題", at: At(-9)), FakeAgents.Claude_(r.Dir, FakeAgents.Text("先前的回答"))); f.Talk(r.Dir, Open, FakeAgents.User(r.Dir, "開著的", at: At(-5))); f.Live(Open, r.Dir, "idle");
+        var missing = f.Folder("missing"); f.Talk(missing, Gone, FakeAgents.User(r.Dir, "資料夾不見了", at: At(-20)), FakeAgents.User(missing, "x", at: At(-20)));
+        FakeCommand cmd = null!; AgentAsk.Find = t => t == "Claude" ? cmd?.Exe : null;
+        var d = new Driver(r); var w = d.W; w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle(); await w.ScanSessionsAsync(); w.SessionMode.IsChecked = true; await d.Settle();
+        string Now() => ((SessionRow)w.SessionList.SelectedItem).S.Id; string[] Talk() => w.SessionTalk.Items.Cast<TurnRow>().Select(t => t.Who + "：" + t.Text).ToArray();
+        async Task Pick(string id) { w.SessionList.SelectedItem = w.SessionList.Items.Cast<SessionRow>().First(x => x.S.Id == id); await d.Settle(); }
+        async Task Until(Func<bool> ok, string what) { for (int i = 0; i < 200 && !ok(); i++) await Task.Delay(50); Assert.True(ok(), what + "｜" + string.Join("｜", Talk()) + "｜" + w.StatusText.Text + "｜" + w.AskHint.Text); await d.Settle(); }
+        void Press() => w.AskButton.RaiseEvent(new(ButtonBase.ClickEvent));
+
+        // 沒有安裝指令
+        await Pick(Shut); Assert.False(w.AskButton.IsEnabled); Assert.Contains("找不到 claude 指令", w.AskHint.Text);
+        // 接著問：邊回答邊顯示，完成後改用紀錄裡的內容，不會重複
+        cmd = new([FakeCommand.Init(Shut), FakeCommand.Uses("Read", new { file_path = "a.cs" }), FakeCommand.Start, FakeCommand.Delta("第一段")], [FakeCommand.Delta("，寫完了"), FakeCommand.Done("第一段，寫完了")], wait: true, then: (shut, () => Record("這個檔案在做什麼？", "第一段，寫完了")));
+        await w.ScanSessionsAsync(); Assert.True(w.AskButton.IsEnabled); Assert.DoesNotContain("副本", w.AskHint.Text); Assert.Contains("不會修改", w.AskHint.Text);
+        await d.Click(w.AskButton); Assert.False(cmd.Called); // 空白不送出
+        w.AskText.Text = "這個檔案在做什麼？"; Press(); await Until(() => Talk().LastOrDefault() == "Claude：第一段", "邊回答邊顯示");
+        Assert.Equal(["你：先前的問題", "Claude：先前的回答", "你：這個檔案在做什麼？", "Claude：第一段"], Talk()); Assert.Equal(("停止", ""), (w.AskButton.Content, w.AskText.Text)); Assert.Contains("--resume " + Shut, cmd.Args); Assert.DoesNotContain("--fork-session", cmd.Args);
+        await w.ScanSessionsAsync(); Assert.Equal(AgentState.Working, ((SessionRow)w.SessionList.SelectedItem).S.State); Shot((FrameworkElement)w.Content, "ask-running");
+        await Pick(Open); Assert.DoesNotContain("第一段", string.Join("", Talk())); Assert.Equal("發問", w.AskButton.Content); w.AskText.Text = "打到一半"; await Pick(Shut); Assert.Equal("", w.AskText.Text); // 草稿各自保留
+        cmd.Go(); await Until(() => (string)w.AskButton.Content == "發問" && w.StatusText.Text == "Claude 回答完了", "回答完");
+        Assert.Equal(["你：先前的問題", "Claude：先前的回答", "你：這個檔案在做什麼？", "Claude：第一段，寫完了"], Talk()); Assert.Equal("這個檔案在做什麼？", cmd.Input); Assert.Equal(AgentState.Closed, ((SessionRow)w.SessionList.SelectedItem).S.State);
+
+        // 開著的：另開副本，答完跳到副本，原本的紀錄沒有變
+        await Pick(Open); Assert.Equal("打到一半", w.AskText.Text); Assert.Contains("另開一份副本", w.AskHint.Text); w.AskText.Text = "現在做到哪？"; var file = Directory.GetFiles(f.Claude, Open + ".jsonl", SearchOption.AllDirectories).Single(); var before = File.ReadAllText(file);
+        cmd = new([FakeCommand.Init(Copy)], [FakeCommand.Start, FakeCommand.Delta("做到一半"), FakeCommand.Done("做到一半")], then: (Path.Combine(Path.GetDirectoryName(file)!, Copy + ".jsonl"), () => Record("現在做到哪？", "做到一半"))); Press();
+        await Until(() => w.StatusText.Text == "Claude 回答完了" && Now() == Copy, "跳到副本"); Assert.Contains("--fork-session", cmd.Args); Assert.Equal(["你：現在做到哪？", "Claude：做到一半"], Talk()); Assert.Equal(before, File.ReadAllText(file));
+
+        // 停止和失敗：問題還在，可以改了再問
+        await Pick(Shut); cmd = new([FakeCommand.Init(Shut), FakeCommand.Start, FakeCommand.Delta("才剛開始")], wait: true); w.AskText.Text = "會停掉的"; Press(); await Until(() => Talk().Last() == "Claude：才剛開始", "開始回答"); Press();
+        await Until(() => (string)w.AskButton.Content == "發問" && w.StatusText.Text == "Claude 沒有完成回答", "停止"); Assert.Equal(["你：會停掉的", "Claude：才剛開始", "沒有完成：已停止"], Talk()[^3..]); Assert.Equal("會停掉的", w.AskText.Text);
+        cmd = new([FakeAgents.J(new { type = "result", subtype = "success", is_error = true, result = "用量已達上限" })], exit: 1); Press(); await Until(() => Talk().Last() == "沒有完成：用量已達上限", "失敗原因"); Assert.Equal("會停掉的", w.AskText.Text); Assert.Empty(d.Forms); Shot((FrameworkElement)w.Content, "ask-failed");
+
+        // 新提問
+        d.Answer = x => { if (x.Title == "新提問") { Assert.Equal("Claude", x["tool"]); x["text"] = "這個專案在做什麼？"; } };
+        cmd = new([FakeCommand.Init(New)], [FakeCommand.Start, FakeCommand.Delta("是範例"), FakeCommand.Done("是範例")], then: (Path.Combine(Path.GetDirectoryName(file)!, New + ".jsonl"), () => Record("這個專案在做什麼？", "是範例")));
+        await d.Click(w.NewAsk); await Until(() => w.StatusText.Text == "Claude 回答完了" && Now() == New, "跳到新的"); Assert.Equal(["你：這個專案在做什麼？", "Claude：是範例"], Talk()); Assert.DoesNotContain("--resume", cmd.Args); Assert.Equal("新提問", w.NewAsk.Content);
+        cmd = new([], exit: 1, error: "連不上"); await d.Click(w.NewAsk); await Until(() => d.Forms.Contains("提問沒有完成"), "新提問失敗要說"); Assert.Equal((New, "新提問"), (Now(), w.NewAsk.Content));
+
+        // 新提問答到一半失敗：問題留在新的那個 session，再問一次就接著，舊的錯誤不見
+        var half = Path.Combine(Path.GetDirectoryName(file)!, Half + ".jsonl");
+        cmd = new([FakeCommand.Init(Half), FakeCommand.Start, FakeCommand.Delta("做到一")], [FakeAgents.J(new { type = "result", subtype = "error", is_error = true, result = "斷線" })], exit: 1, then: (half, () => Record("這個專案在做什麼？", "做到一"))); await d.Click(w.NewAsk);
+        await Until(() => w.StatusText.Text == "Claude 沒有完成回答" && Now() == Half && w.AskText.Text != "", "答到一半"); Assert.Equal(["你：這個專案在做什麼？", "Claude：做到一", "沒有完成：斷線"], Talk()); Assert.Equal("這個專案在做什麼？", w.AskText.Text);
+        cmd = new([FakeCommand.Init(Half), FakeCommand.Start, FakeCommand.Delta("這次好了"), FakeCommand.Done("這次好了")], then: (half, () => Record("這個專案在做什麼？", "這次好了"))); Press(); await Until(() => w.StatusText.Text == "Claude 回答完了" && (string)w.AskButton.Content == "發問", "再問一次");
+        Assert.Equal("Claude：這次好了", Talk().Last()); Assert.DoesNotContain("斷線", string.Join("", Talk())); Assert.Contains("--resume " + Half, cmd.Args);
+
+        // Codex 封存的對話要先取消封存，才問得了
+        const string Old = "77777777-2222-3333-4444-555555555555"; Directory.CreateDirectory(f.Codex); var state = Path.Combine(f.Codex, "state_5.sqlite");
+        using (var db = Sqlite.Create(state)) { db.Query("create table threads(id text, cwd text, title text, updated_at integer, archived integer, source text)"); db.Query($"insert into threads values('{Old}','{r.Dir}','封存的',{DateTimeOffset.UtcNow.ToUnixTimeSeconds()},1,'exec')"); }
+        AgentAsk.Find = _ => cmd.Exe; w.SessionOld.IsChecked = true; w.SessionOld.RaiseEvent(new(ButtonBase.ClickEvent)); await d.Settle(); await w.ScanSessionsAsync(); await Pick(Old); Assert.Equal(("取消封存", true, false), (w.AskButton.Content, w.AskButton.IsEnabled, w.AskText.IsEnabled)); Assert.Contains("已經封存", w.AskHint.Text);
+        Assert.Contains($"codex unarchive '{Old}'; codex resume '{Old}'", MainWindow.ResumeCommand(((SessionRow)w.SessionList.SelectedItem).S));
+        cmd = new([], then: (Path.Combine(f.Root, "x"), () => { using var db = Sqlite.Create(state); db.Query("update threads set archived = 0"); return []; })); await d.Click(w.AskButton); await Until(() => (string)w.AskButton.Content == "發問" && w.AskButton.IsEnabled, "取消封存");
+        Assert.Equal("unarchive " + Old, cmd.Args); Assert.Equal((Old, true), (Now(), w.AskText.IsEnabled)); AgentAsk.Find = t => t == "Claude" ? cmd.Exe : null;
+
+        // 當初的資料夾已經不在
+        Directory.Delete(missing); w.SessionScope.SelectedIndex = 1; await d.Settle(); await Pick(Gone); Assert.False(w.AskButton.IsEnabled); Assert.Contains("資料夾已經不在", w.AskHint.Text);
+        // 還在回答時關閉要先問，確定後停掉指令
+        await Pick(Shut); cmd = new([FakeCommand.Init(Shut), FakeCommand.Start, FakeCommand.Delta("還在")], wait: true); w.AskText.Text = "關閉時還在問"; Press(); await Until(() => Talk().Last() == "Claude：還在", "關閉前");
+        d.Forms.Clear(); w.Close(); Assert.Equal(["還在等回答"], d.Forms); AgentAsk.Find = _ => null;
+        bool free = false; for (int i = 0; i < 200 && !free; i++) try { Directory.Move(r.Dir, r.Dir + "-"); Directory.Move(r.Dir + "-", r.Dir); free = true; } catch (IOException) { await Task.Delay(50); } // 指令還在的話，它的資料夾動不了
+        Assert.True(free, "關閉之後指令還在執行");
+    });
+
+    [Fact]
     public Task Sessions_view() => OnUi(async () =>
     {
         using var r = new TempRepo(true); using var f = new FakeAgents(); AgentScanner.Default = f.Scanner;
@@ -570,6 +648,7 @@ public sealed class UiTests
         f.Talk(r.Dir, "work", Enumerable.Range(1, 30).SelectMany(i => new[] { FakeAgents.User(r.Dir, $"問題 {i}"), FakeAgents.Claude_(r.Dir, FakeAgents.Text(string.Concat(Enumerable.Repeat("這一段回覆比較長。", 1 + i * 7 % 40)))) }).ToArray());
         await w.ScanSessionsAsync(); w.SessionList.SelectedIndex = 0; await d.Settle(); await Task.Delay(200); await d.Settle();
         var scroll = w.TalkScroll!; Assert.Equal(20, w.SessionTalk.Items.Count); Assert.True(scroll.ScrollableHeight > 100); Assert.InRange(scroll.VerticalOffset, scroll.ScrollableHeight - 1, scroll.ScrollableHeight + 1); Shot((FrameworkElement)w.Content, "sessions-long");
+        double tall = scroll.ViewportHeight; w.AskText.Text = "1\n2\n3\n4"; await d.Settle(); await Task.Delay(100); await d.Settle(); Assert.True(scroll.ViewportHeight < tall - 20); Assert.InRange(scroll.VerticalOffset, scroll.ScrollableHeight - 1, scroll.ScrollableHeight + 1); w.AskText.Text = ""; await d.Settle(); // 輸入框變高也還看得到最後一行
         scroll.ScrollToVerticalOffset(0); await d.Settle(); f.Talk(r.Dir, "work", FakeAgents.Claude_(r.Dir, FakeAgents.Text("最新一句"))); await w.ScanSessionsAsync(); await d.Settle();
         Assert.Contains("最新一句", w.SessionTalk.Items.Cast<TurnRow>().Last().Text); Assert.InRange(scroll.VerticalOffset, 0, 1);
         // 結束之後標記消失

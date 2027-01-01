@@ -43,6 +43,7 @@ public partial class MainWindow
     bool _agentBusy;
     string _shownSession = "";
     readonly ObservableCollection<TurnRow> _talk = [];
+    (string Key, AgentDetail Value) _detail = ("", new([], "", []));
 
     /// <summary>等第一個專案載入完、剛開啟的忙碌過去才開始，不拖慢啟動。</summary>
     void StartSessions()
@@ -60,7 +61,8 @@ public partial class MainWindow
         try
         {
             var scanner = AgentScanner.Default;
-            _agents = await Task.Run(scanner.Scan);
+            (_agents, _askTools, _codexRunning) = await Task.Run(() => (scanner.Scan(), new[] { "Claude", "Codex" }.Where(t => AgentAsk.Find(t) is not null).ToHashSet(), CodexRunning()));
+            _agents = _agents.ConvertAll(s => s.State == AgentState.Closed && Answering(s.Id) ? s with { State = AgentState.Working } : s);
             var open = _agents.Where(s => s.State != AgentState.Closed).ToList();
             foreach (var r in _repos.Concat(_tabs).Distinct()) r.SetAgents([.. open.Where(s => Here(s, r))]);
             ShowSessions();
@@ -86,6 +88,7 @@ public partial class MainWindow
             rows = show.Select(s => new SessionRow(s)).ToList();
             Sync(() => { SessionList.ItemsSource = rows; SessionList.SelectedItem = rows.FirstOrDefault(r => r.S.Id == id); });
         }
+        if (_goTo != "" && rows.FirstOrDefault(r => r.S.Id == _goTo) is { } target) { _goTo = ""; Sync(() => SessionList.SelectedItem = target); SessionList.ScrollIntoView(target); }
         if (SessionList.SelectedItem is null && rows.Count > 0) Sync(() => SessionList.SelectedIndex = 0);
         int others = all ? 0 : _agents.Count(s => s.State != AgentState.Closed && !Here(s, here));
         SessionHint.Text = string.Join("\n", new[]
@@ -103,19 +106,28 @@ public partial class MainWindow
         if (SessionList.SelectedItem is not SessionRow { S: var s }) { SessionDetail.Visibility = Visibility.Collapsed; _shownSession = ""; return; }
         bool same = _shownSession.StartsWith(s.Id, StringComparison.Ordinal);
         SessionTitle.Text = s.Title;
-        if (_shownSession != s.Id + s.Stamp)
+        ShowAsk(s);
+        if (_detail.Key != s.Id + s.Stamp)
         {
-            var d = await Task.Run(() => AgentScanner.Default.Read(s));
+            var read = await Task.Run(() => AgentScanner.Default.Read(s));
             if ((SessionList.SelectedItem as SessionRow)?.S.Id != s.Id) return; // 等的時候已經點了別的
-            bool atEnd = !same || TalkScroll is not { } now || now.VerticalOffset >= now.ScrollableHeight - 4;
-            _shownSession = s.Id + s.Stamp;
+            _detail = (s.Id + s.Stamp, read);
+        }
+        var ask = AskOn(s.Id);
+        var key = _detail.Key + (ask is null ? "" : $"/{ask.Started.Ticks}/{ask.Reply.Length}/{ask.Note}/{ask.Error}/{ask.Running}");
+        if (_shownSession != key)
+        {
+            var d = _detail.Value;
+            bool asked = ask is not null && !_shownSession.Contains($"/{ask.Started.Ticks}/"); // 剛問的要看得到
+            bool atEnd = !same || asked || TalkScroll is not { } now || now.VerticalOffset >= now.ScrollableHeight - 4;
+            _shownSession = key;
             SessionSteps.ItemsSource = d.Steps.Select(x => new StepRow(x.State switch { AgentState.Closed => "\uE73E", AgentState.Working => "\uE768", _ => "\uEA3A" }, x.Text, x.State == AgentState.Working, x.State == AgentState.Closed)).ToList();
             StepsHeader.Text = $"步驟 {d.Steps.Count(x => x.State == AgentState.Closed)} / {d.Steps.Count}";
             StepsPanel.Visibility = d.Steps.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             SessionDoing.Text = s.State == AgentState.Working && d.Doing != "" ? "正在做：" + d.Doing : "";
             SessionDoing.Visibility = SessionDoing.Text != "" ? Visibility.Visible : Visibility.Collapsed;
-            Merge(_talk, d.Talk.Select(t => new TurnRow(t.Who, t.At is { } at ? at.ToLocalTime().ToString(at.ToLocalTime().Date == DateTime.Today ? "HH:mm" : "MM-dd HH:mm") : "", t.Text, t.Who == "你")).ToList());
-            _asked = d.Talk.LastOrDefault(t => t.Who == "你")?.At;
+            Merge(_talk, WithAsk(d.Talk, ask).Select(t => new TurnRow(t.Who, t.At is { } at ? at.ToLocalTime().ToString(at.ToLocalTime().Date == DateTime.Today ? "HH:mm" : "MM-dd HH:mm") : "", t.Text, t.Who == "你")).ToList());
+            _asked = ask is { Running: true } ? ask.Started : d.Talk.LastOrDefault(t => t.Who == "你")?.At;
             SessionDetail.Visibility = Visibility.Visible;
             if (atEnd) { SessionTalk.ApplyTemplate(); TalkToEnd(5); }
         }
@@ -134,6 +146,12 @@ public partial class MainWindow
         v.ScrollToEnd();
         if (tries > 0) Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { if (v.VerticalOffset < v.ScrollableHeight - 1) TalkToEnd(tries - 1); });
     }
+    /// <summary>下方的輸入框或說明變高時，對話區會變矮；原本在底的話要跟著，不然最後幾行會被切掉。</summary>
+    void Talk_Scrolled(object s, ScrollChangedEventArgs e)
+    {
+        bool wasAtEnd = e.VerticalOffset - e.VerticalChange >= e.ExtentHeight - e.ExtentHeightChange - (e.ViewportHeight - e.ViewportHeightChange) - 4;
+        if (e.ViewportHeightChange < 0 && wasAtEnd) TalkToEnd(3);
+    }
     internal ScrollViewer? TalkScroll => SessionTalk.Template.FindName("Scroll", SessionTalk) as ScrollViewer;
     /// <summary>右邊目前顯示的是哪個 session 的哪個版本。</summary>
     internal string ShownSession => _shownSession;
@@ -151,7 +169,7 @@ public partial class MainWindow
     static string Took(TimeSpan t) => t.TotalMinutes < 1 ? "不到 1 分鐘" : t.TotalHours < 1 ? $"{(int)t.TotalMinutes} 分鐘" : $"{(int)t.TotalHours} 小時 {t.Minutes} 分鐘";
 
     void SessionQuery_Changed(object s, RoutedEventArgs e) { if (SessionHint is not null) Fire(async () => { ShowSessions(); await ShowSessionAsync(); }); }
-    void Session_Selected(object s, SelectionChangedEventArgs e) { if (!_syncing) Fire(ShowSessionAsync); }
+    void Session_Selected(object s, SelectionChangedEventArgs e) { if (_syncing) return; _goTo = ""; Fire(ShowSessionAsync); }
     void SessionAll_Click(object s, RoutedEventArgs e) => SessionScope.SelectedIndex = 1;
     void SessionMenu_Opened(object s, RoutedEventArgs e) => Fill((ContextMenu)s, SessionList.SelectedItem is SessionRow r ? SessionItems(r.S) : []);
 
@@ -167,5 +185,5 @@ public partial class MainWindow
         return [copy, open];
     }
 
-    internal static string ResumeCommand(AgentSession s) => $"cd -LiteralPath '{s.Cwd.Replace("'", "''")}'; {(s.Tool == "Codex" ? "codex resume" : "claude --resume")} '{s.Id.Replace("'", "''")}'";
+    internal static string ResumeCommand(AgentSession s) => $"cd -LiteralPath '{s.Cwd.Replace("'", "''")}'; {(Archived(s) ? $"codex unarchive '{s.Id.Replace("'", "''")}'; " : "")}{(s.Tool == "Codex" ? "codex resume" : "claude --resume")} '{s.Id.Replace("'", "''")}'";
 }

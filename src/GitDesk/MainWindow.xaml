@@ -314,6 +314,7 @@
                   <RadioButton x:Name="WorkMode" Style="{StaticResource Mode}" Content="工作區" Checked="Mode_Checked" ToolTip="Ctrl+1"/>
                   <RadioButton x:Name="SessionMode" Style="{StaticResource Mode}" Content="Session" Checked="Mode_Checked" ToolTip="這個專案的 Claude、Codex session (Ctrl+3)"/>
                   <StackPanel x:Name="SessionTools" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,4,8,4" Visibility="Collapsed" DockPanel.Dock="Right">
+                    <Button x:Name="NewAsk" Style="{StaticResource CompactButton}" Content="新提問" Margin="0,0,12,0" Click="NewAsk_Click" ToolTip="在這個專案開一個新的 session 來問"/>
                     <CheckBox x:Name="SessionOld" Content="含舊的和已封存" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Click="SessionQuery_Changed" ToolTip="預設只列最近 30 天和正在開著的"/>
                     <ComboBox x:Name="SessionScope" SelectedIndex="0" SelectionChanged="SessionQuery_Changed" FontSize="12" AutomationProperties.Name="顯示哪些 session">
                       <ComboBoxItem Content="這個專案"/><ComboBoxItem Content="所有資料夾"/>
@@ -540,17 +541,25 @@
                         </ScrollViewer>
                       </DockPanel>
                     </Border>
+                    <Border DockPanel.Dock="Bottom" Background="{StaticResource HeaderBg}" BorderBrush="{StaticResource LineSubtle}" BorderThickness="0,1,0,0" Padding="16,10,16,8">
+                      <DockPanel>
+                        <TextBlock x:Name="AskHint" DockPanel.Dock="Bottom" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                        <Button x:Name="AskButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="發問" MinWidth="76" Height="34" VerticalAlignment="Bottom" Margin="8,0,0,0" Click="Ask_Click" ToolTip="Ctrl+Enter"/>
+                        <TextBox x:Name="AskText" Tag="問這個 session，Ctrl+Enter 送出" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="34" MaxHeight="120" Padding="8,6" VerticalScrollBarVisibility="Auto" PreviewKeyDown="AskText_KeyDown" AutomationProperties.Name="問這個 session"/>
+                      </DockPanel>
+                    </Border>
                       <!-- 只畫看得到的對話；整段排版會頓半秒 -->
                       <ItemsControl x:Name="SessionTalk" Focusable="False" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLength="0" AutomationProperties.Name="最近的對話">
                         <ItemsControl.Template>
                           <ControlTemplate TargetType="ItemsControl">
-                            <ScrollViewer x:Name="Scroll" CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,4,16,12"><ItemsPresenter/></ScrollViewer>
+                            <ScrollViewer x:Name="Scroll" ScrollChanged="Talk_Scrolled" CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,4,16,12"><ItemsPresenter/></ScrollViewer>
                           </ControlTemplate>
                         </ItemsControl.Template>
                         <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                           <DataTemplate>
                             <Border x:Name="Box" CornerRadius="8" Padding="12,8" Margin="0,8,0,0" Background="{StaticResource PanelSubtle}">
+                              <Border.ContextMenu><ContextMenu Opened="TurnMenu_Opened"/></Border.ContextMenu>
                               <StackPanel>
                                 <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,3"><Run Text="{Binding Who, Mode=OneWay}" FontWeight="SemiBold"/><Run Text="  "/><Run Text="{Binding When, Mode=OneWay}"/></TextBlock>
                                 <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>

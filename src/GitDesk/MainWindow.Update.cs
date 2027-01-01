@@ -66,8 +66,8 @@ public partial class MainWindow
         try
         {
             var setup = await Updater.DownloadAsync(r, new Progress<int>(p => { if (_op == cts) { OpProgress.Value = p; StatusText.Text = $"下載新版 {r.Version}：{p}%"; } }), cts.Token);
-            StatusText.Text = $"新版 {r.Version} 已下載";
-            while (OwnedWindows.Count > 0) await Task.Delay(500, cts.Token); // 對話框還開著就等使用者處理完
+            StatusText.Text = $"新版 {r.Version} 已下載" + (_asks.Keys.Any(a => a.Running) ? "，等回答完再安裝" : "");
+            while (OwnedWindows.Count > 0 || _asks.Keys.Any(a => a.Running)) await Task.Delay(500, cts.Token); // 對話框還開著，或還在等回答，就等它完成
             if (Drafts() is var now && now != "" && now != drafts
                 && !Form.Confirm(this, "新版已經下載好", "下載期間你又寫了 commit 訊息，現在安裝會關閉程式，訊息不會保留。", "仍要安裝", true)) { StatusText.Text = "已取消安裝，下次開啟會再提醒"; return; }
             Updater.Install(setup, dir);
