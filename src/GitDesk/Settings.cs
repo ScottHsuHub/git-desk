@@ -15,6 +15,8 @@ public sealed class Settings
     public List<RepoEntry> Repos { get; set; } = [];
     public List<string> Tabs { get; set; } = [];
     public string? ActiveTab { get; set; }
+    /// <summary>使用者選擇不要再提醒的版本。</summary>
+    public string? SkipVersion { get; set; }
     bool _readOnly;
 
     static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".git-desk", "settings.json");

@@ -287,4 +287,33 @@ public sealed class UiTests
         Assert.InRange(Find<Thumb>(list).First(t => t.ActualHeight > 0).ActualHeight, 24, 100); // 清單很長時，捲軸把手還要抓得到
         box.Close(); w.Close();
     });
+
+    [Fact]
+    public Task Update_prompt() => OnUi(async () =>
+    {
+        using var r = new TempRepo();
+        r.Write("a", "1\n"); r.Commit("one");
+        var d = new Driver(r); var w = d.W;
+        w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle();
+        var old = Updater.Latest;
+        try
+        {
+            var asked = new List<Form>(); bool skip = false;
+            Form.Auto = f => { asked.Add(f); if (f.Title == "有新版 Git Desk") f.Check("skip", skip); return false; }; // 一律按取消，不會真的下載
+            Updater.Latest = _ => Task.FromResult<Updater.Release?>(new(new(99, 0, 0), "更新內容", "x.exe", "https://example.invalid/x.exe", 1, ""));
+            await w.CheckUpdateAsync(false, "x"); Assert.Equal("有新版 Git Desk", asked.Single().Title); Assert.DoesNotContain("commit 訊息", asked[0].Intro);
+            w.CommitMessage.Text = "打到一半"; skip = true;
+            await w.CheckUpdateAsync(false, "x"); Assert.Equal(2, asked.Count); Assert.Contains("commit 訊息", asked[1].Intro);
+            await w.CheckUpdateAsync(false, "x"); Assert.Equal(2, asked.Count); // 勾了不再提醒
+            await w.CheckUpdateAsync(true, "x"); Assert.Equal(3, asked.Count);  // 自己按檢查還是會出現
+
+            Updater.Latest = _ => Task.FromResult<Updater.Release?>(new(Updater.Current, "", "x.exe", "", 1, ""));
+            await w.CheckUpdateAsync(false, "x"); Assert.Equal(3, asked.Count);
+            await w.CheckUpdateAsync(true, "x"); Assert.Contains("已經是最新版", asked[^1].Intro);
+            Updater.Latest = _ => throw new System.Net.Http.HttpRequestException("斷線");
+            await w.CheckUpdateAsync(false, "x"); Assert.Equal(4, asked.Count); // 啟動時連不上不打擾
+            await w.CheckUpdateAsync(true, "x"); Assert.Equal("無法檢查更新", asked[^1].Title);
+        }
+        finally { Updater.Latest = old; w.Close(); }
+    });
 }

@@ -2,7 +2,13 @@
 
 取代 SourceTree 的 Windows 版控工具。重點是大量變更時不會卡住，以及一次管理很多專案。
 
-## 怎麼跑
+## 安裝
+
+從 [Releases](https://github.com/ScottHsuHub/git-desk/releases/latest) 下載 `GitDesk-Setup-<版本>.exe`。內附 .NET，但要先有 Git for Windows。安裝檔沒有數位簽章，Windows 擋下時按「其他資訊」→「仍要執行」。
+
+安裝版每次開啟會查一次新版，問過才下載；大小和 SHA-256 與 GitHub 公告的相符才會安裝。查詢只讀取公開的 Release 資訊，不傳送專案資料。也可以按「更多」→「檢查更新」。
+
+## 從原始碼執行
 
 需要 .NET SDK 10 以上和 Git for Windows。在這個資料夾執行：
 
@@ -39,6 +45,7 @@ dotnet run --project src\GitDesk -c Release
 | `History.cs` | commit、分支狀態、blame，以及分支圖排線 `GraphBuilder` |
 | `DiffReader.cs`、`Patch.cs` | 分段讀 diff；部分暫存的 patch，全程處理原始位元組 |
 | `Ops.cs` | 多步驟或要特別小心的寫入操作、錯誤訊息的白話說明 |
+| `Updater.cs` | 查 GitHub Release、下載並核對、啟動安裝檔；畫面在 `MainWindow.Update.cs` |
 | `MainWindow.*.cs` | `History` 歷史與分支樹、`Work` 工作區、`Actions` 選單與對話框 |
 
 開發時要注意：
@@ -62,6 +69,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File test.ps1
 ```powershell
 src\GitDesk\bin\Release\net10.0-windows\GitDesk.exe --bench <repo> <commit> <輸出資料夾> [檔案路徑...]
 ```
+
+## 發佈新版
+
+自動更新靠 Release 的固定格式：標籤是 `v<主.次.修訂>`，附檔一定要叫 `GitDesk-Setup-<同一個版本>.exe`，不能是草稿或 prerelease。版本號要比上一版大。
 
 ## 還沒有的功能與已知限制
 

@@ -18,6 +18,7 @@ public partial class App : Application
         }
         MainWindow = w;
         w.Show();
+        if (!bench) w.StartUpdateCheck();
         // 量測模式：GitDesk.exe --bench <repo> <commit> <輸出資料夾> [檔案路徑...]
         if (e.Args is ["--bench", var repo, var commit, var outDir, .. var files]) _ = Bench.RunAsync(w, repo, commit, outDir, files);
     }

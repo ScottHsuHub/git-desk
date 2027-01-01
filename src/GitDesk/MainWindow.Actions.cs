@@ -467,7 +467,7 @@ public partial class MainWindow
             new Separator(),
             Act("Reflog（找回消失的 commit）", () => { HistoryMode.IsChecked = true; SearchBox.Text = ""; _reflog = true; return ReloadAsync(); }),
             Act("套用 patch…", ApplyPatchFileAsync), Act("整理儲存空間（git gc）", () => Do("整理儲存空間", [["gc"]])),
-            new Separator(), Act("專案設定…", RepoSettingsAsync),
+            new Separator(), Act("專案設定…", RepoSettingsAsync), Act($"檢查更新（目前 {Updater.Current}）", () => CheckUpdateAsync(true, Updater.InstallDir)),
         ]);
     }
 
