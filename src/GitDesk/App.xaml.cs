@@ -9,7 +9,7 @@ public partial class App : Application
         base.OnStartup(e);
         bool bench = e.Args is ["--bench", ..];
         MainWindow w;
-        try { w = new MainWindow(Settings.Load(readOnly: bench)); }
+        try { Git.EnsureFound(); w = new MainWindow(Settings.Load(readOnly: bench)); }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or TypeInitializationException or GitException)
         {
             MessageBox.Show((ex.InnerException ?? ex).Message, "Git Desk 無法啟動");

@@ -38,14 +38,22 @@ public sealed class GitException(string message) : Exception(message);
 /// <summary>執行 git 的唯一入口。讀取用 Run*，不更新 index、不連線；會改動 repo 的一律走 ExecAsync。</summary>
 public static partial class Git
 {
-    static readonly string Exe = FindGit();
+    static readonly string Exe = FindGit(Environment.GetEnvironmentVariable("PATH") ?? "");
+
+    /// <summary>啟動時先確認有 git，沒有就丟例外，不要等到讀專案才卡住。</summary>
+    public static void EnsureFound() => _ = Exe.Length;
 
     // 從 PATH 找完整路徑，避免執行到目前目錄裡同名的檔案。
-    static string FindGit() =>
-        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
+    internal static string FindGit(string path)
+    {
+        var found = path.Split(';', StringSplitOptions.RemoveEmptyEntries)
             .Select(p => p.Trim('"', ' ')).Where(Path.IsPathFullyQualified)
             .Select(p => Path.Combine(p, "git.exe")).FirstOrDefault(File.Exists)
-        ?? throw new GitException("找不到 git.exe，請先安裝 Git for Windows。");
+            ?? throw new GitException("找不到 git.exe，請先安裝 Git for Windows。");
+        // Git for Windows 的 cmd\git.exe 只是轉呼叫真正的 git，每個指令都會多開一個程序，所以直接用真正的那個
+        var root = Path.GetDirectoryName(Path.GetDirectoryName(found));
+        return new[] { "ucrt64", "mingw64", "clangarm64" }.Select(d => Path.Combine(root ?? "", d, "bin", "git.exe")).FirstOrDefault(File.Exists) ?? found;
+    }
 
     public static Process Start(string repo, IEnumerable<string> args, bool write = false, IReadOnlyDictionary<string, string>? env = null)
     {

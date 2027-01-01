@@ -123,4 +123,20 @@ public sealed class GitParser : GitBase
         Assert.Equal("規費", l[2].Text);
         Assert.StartsWith("字字", l[3].Text); Assert.Contains("未顯示", l[3].Text); Assert.True(l[3].Text.Length < 3000);
     }
+
+    [Fact]
+    public void Skips_git_for_windows_wrapper()
+    {
+        var root = Directory.CreateTempSubdirectory("gitdesk-find-").FullName;
+        try
+        {
+            string Make(params string[] p) { var f = Path.Combine([root, .. p, "git.exe"]); Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, ""); return f; }
+            Assert.Throws<GitException>(() => Git.FindGit(root + ";relative"));
+            var wrapper = Make("Git", "cmd");
+            Assert.Equal(wrapper, Git.FindGit($"{root};\"{Path.GetDirectoryName(wrapper)}\""));
+            var real = Make("Git", "mingw64", "bin");
+            Assert.Equal(real, Git.FindGit(Path.GetDirectoryName(wrapper)!));
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }
