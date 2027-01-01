@@ -1,0 +1,275 @@
+<Window x:Class="GitDesk.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:GitDesk"
+        Title="Git Desk" Width="1500" Height="900" MinWidth="1000" MinHeight="600" WindowStartupLocation="CenterScreen"
+        FontFamily="{StaticResource Ui}" FontSize="13" Foreground="{StaticResource Ink}" Background="White" UseLayoutRounding="True">
+  <Window.Resources>
+    <HierarchicalDataTemplate DataType="{x:Type local:RefNode}" ItemsSource="{Binding Children}">
+      <DockPanel ToolTip="{Binding Tip}" Margin="0,1">
+        <TextBlock DockPanel.Dock="Right" Text="{Binding Badge}" Foreground="#9A4B00" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
+        <TextBlock Text="{Binding Title}" FontWeight="{Binding Weight}"/>
+      </DockPanel>
+    </HierarchicalDataTemplate>
+  </Window.Resources>
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition x:Name="RepoColumn" Width="235" MinWidth="160"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+
+    <!-- 專案清單 -->
+    <DockPanel Background="{StaticResource Panel}">
+      <StackPanel DockPanel.Dock="Top" Margin="10,10,10,6">
+        <DockPanel Margin="0,0,0,8">
+          <Button x:Name="FetchAll" DockPanel.Dock="Right" Content="全部 Fetch" Click="FetchAll_Click" ToolTip="更新清單上所有專案的遠端狀態，不會改動你的分支"/>
+          <Button x:Name="AddButton" HorizontalAlignment="Left" Content="加入 ▾" Click="Add_Click"/>
+        </DockPanel>
+        <TextBox x:Name="RepoFilter" Tag="搜尋專案" TextChanged="RepoFilter_Changed" AutomationProperties.Name="搜尋專案"/>
+        <CheckBox x:Name="OnlyDirty" Content="只看有變更或未同步的" Margin="0,8,0,0" Click="RepoFilter_Changed"/>
+      </StackPanel>
+      <TextBlock x:Name="RepoSummary" DockPanel.Dock="Bottom" Margin="10,6" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+      <ListBox x:Name="RepoList" SelectionChanged="Repo_Selected" MouseDoubleClick="Repo_DoubleClick" AutomationProperties.Name="專案清單">
+        <ListBox.ContextMenu><ContextMenu Opened="RepoMenu_Opened"/></ListBox.ContextMenu>
+        <ListBox.GroupStyle>
+          <GroupStyle>
+            <GroupStyle.ContainerStyle>
+              <Style TargetType="GroupItem">
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="GroupItem">
+                      <Expander IsExpanded="True" Margin="4,0,0,6">
+                        <Expander.Header>
+                          <TextBlock FontWeight="SemiBold"><Run Text="{Binding Name, Mode=OneWay}"/><Run Text="{Binding ItemCount, Mode=OneWay, StringFormat={}  {0}}" Foreground="#5B6875"/></TextBlock>
+                        </Expander.Header>
+                        <ItemsPresenter/>
+                      </Expander>
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </GroupStyle.ContainerStyle>
+          </GroupStyle>
+        </ListBox.GroupStyle>
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <DockPanel ToolTip="{Binding Tip}" Margin="12,0,0,0">
+              <TextBlock DockPanel.Dock="Right" Text="{Binding Badge}" Foreground="#9A4B00" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <StackPanel>
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding Branch}" FontSize="11" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+              </StackPanel>
+            </DockPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+    <GridSplitter Grid.Column="1" Width="4"/>
+
+    <DockPanel Grid.Column="2">
+      <!-- 分頁 -->
+      <ListBox x:Name="TabStrip" DockPanel.Dock="Top" Background="{StaticResource Panel}" SelectionChanged="Tab_Selected" AutomationProperties.Name="開啟的專案"
+               ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+        <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+        <ListBox.ItemContainerStyle>
+          <Style TargetType="ListBoxItem" BasedOn="{StaticResource Row}"><Setter Property="Padding" Value="12,5,4,5"/><EventSetter Event="MouseDoubleClick" Handler="Tab_DoubleClick"/></Style>
+        </ListBox.ItemContainerStyle>
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <StackPanel Orientation="Horizontal" ToolTip="{Binding Tip}">
+              <TextBlock Text="{Binding Name}" FontStyle="{Binding TabStyle}" VerticalAlignment="Center"/>
+              <Button Content="✕" Padding="5,0" Margin="8,0,0,0" FontSize="11" Click="TabClose_Click" ToolTip="關閉分頁 (Ctrl+W)" AutomationProperties.Name="關閉分頁">
+                <Button.Template><ControlTemplate TargetType="Button"><Border x:Name="B" Background="Transparent" CornerRadius="3" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
+                  <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#C8D2DB"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Button.Template>
+              </Button>
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <!-- 狀態列 -->
+      <StackPanel DockPanel.Dock="Bottom" Background="{StaticResource Panel}">
+        <TextBox x:Name="LogBox" Visibility="Collapsed" Height="170" IsReadOnly="True" FontFamily="{StaticResource Mono}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="操作紀錄"/>
+        <DockPanel Margin="10,4">
+          <Button DockPanel.Dock="Right" Content="操作紀錄" Padding="8,1" Click="ToggleLog_Click"/>
+          <Button x:Name="CancelOp" DockPanel.Dock="Right" Content="取消" Padding="8,1" Margin="0,0,8,0" Visibility="Collapsed" Click="CancelOp_Click"/>
+          <ProgressBar x:Name="OpProgress" DockPanel.Dock="Left" Width="90" Height="6" IsIndeterminate="False" Visibility="Collapsed" Margin="0,0,10,0"/>
+          <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>
+        </DockPanel>
+      </StackPanel>
+
+      <Grid>
+        <TextBlock x:Name="EmptyText" Text="從左側選擇專案" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <DockPanel x:Name="RepoView" Visibility="Collapsed" Background="White">
+          <!-- 工具列 -->
+          <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,1" Padding="8,4">
+            <WrapPanel x:Name="Toolbar">
+              <Button Style="{StaticResource Tool}" Tag="&#xE73E;" Content="Commit" Click="GoCommit_Click" ToolTip="到工作區暫存並提交 (Ctrl+1)"/>
+              <Button x:Name="PullButton" Style="{StaticResource Tool}" Tag="&#xE74B;" Content="Pull" Click="Pull_Click"/>
+              <Button x:Name="PushButton" Style="{StaticResource Tool}" Tag="&#xE74A;" Content="Push" Click="Push_Click"/>
+              <Button Style="{StaticResource Tool}" Tag="&#xE895;" Content="Fetch" Click="Fetch_Click" ToolTip="取得所有遠端的最新狀態，不改動你的分支"/>
+              <Border Width="1" Background="{StaticResource Line}" Margin="6,4"/>
+              <Button Style="{StaticResource Tool}" Tag="&#xE710;" Content="新分支" Click="NewBranch_Click"/>
+              <Button Style="{StaticResource Tool}" Tag="&#xEA3C;" Content="合併" Click="Merge_Click"/>
+              <Button Style="{StaticResource Tool}" Tag="&#xE7B8;" Content="Stash" Click="Stash_Click" ToolTip="暫時收起未提交的變更"/>
+              <Button Style="{StaticResource Tool}" Tag="&#xE8EC;" Content="標籤" Click="Tag_Click"/>
+              <Button Style="{StaticResource Tool}" Tag="&#xE7A7;" Content="捨棄" Click="DiscardAll_Click" ToolTip="捨棄所有未提交的變更"/>
+              <Border Width="1" Background="{StaticResource Line}" Margin="6,4"/>
+              <Button Style="{StaticResource Tool}" Tag="&#xE774;" Content="網頁" Click="Web_Click" ToolTip="在瀏覽器開啟遠端專案"/>
+              <Button Style="{StaticResource Tool}" Tag="&#xE838;" Content="資料夾" Click="Explorer_Click"/>
+              <Button Style="{StaticResource Tool}" Tag="&#xE756;" Content="終端機" Click="Terminal_Click"/>
+              <Button x:Name="MoreButton" Style="{StaticResource Tool}" Tag="&#xE712;" Content="更多" Click="More_Click"/>
+            </WrapPanel>
+          </Border>
+          <!-- 進行中的合併／rebase -->
+          <Border x:Name="Banner" DockPanel.Dock="Top" Background="#FFF0C2" Padding="12,6" Visibility="Collapsed">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="ContinueButton" Content="繼續" Click="Continue_Click" Margin="0,0,6,0"/>
+                <Button x:Name="SkipButton" Content="略過這一筆" Click="Skip_Click" Margin="0,0,6,0"/>
+                <Button x:Name="AbortButton" Content="中止" Click="Abort_Click"/>
+              </StackPanel>
+              <TextBlock x:Name="BannerText" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </DockPanel>
+          </Border>
+
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="215" MinWidth="120"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <!-- 分支樹 -->
+            <DockPanel>
+              <TextBox x:Name="RefFilter" DockPanel.Dock="Top" Margin="8,8,8,4" TextChanged="RefFilter_Changed" Tag="篩選分支與標籤" AutomationProperties.Name="篩選分支與標籤"/>
+              <TreeView x:Name="RefTree" BorderThickness="0" SelectedItemChanged="Ref_Selected" MouseDoubleClick="Ref_DoubleClick" PreviewMouseRightButtonDown="Ref_RightDown"
+                        VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.CacheLength="0" AutomationProperties.Name="分支與標籤">
+                <TreeView.ContextMenu><ContextMenu Opened="RefMenu_Opened"/></TreeView.ContextMenu>
+                <TreeView.ItemContainerStyle>
+                  <Style TargetType="TreeViewItem"><Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/><Setter Property="Padding" Value="2"/></Style>
+                </TreeView.ItemContainerStyle>
+              </TreeView>
+            </DockPanel>
+            <GridSplitter Grid.Column="1" Width="4"/>
+
+            <DockPanel Grid.Column="2">
+              <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+                <DockPanel>
+                  <RadioButton x:Name="HistoryMode" Style="{StaticResource Mode}" Content="歷史與分支圖" IsChecked="True" Checked="Mode_Checked" ToolTip="Ctrl+2"/>
+                  <RadioButton x:Name="WorkMode" Style="{StaticResource Mode}" Content="工作區" Checked="Mode_Checked" ToolTip="Ctrl+1"/>
+                  <StackPanel x:Name="HistoryTools" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,4,8,4">
+                    <ComboBox x:Name="ScopeBox" SelectedIndex="0" SelectionChanged="Query_Changed" Margin="0,0,6,0" AutomationProperties.Name="顯示哪些分支">
+                      <ComboBoxItem Content="所有分支"/><ComboBoxItem Content="只看本機分支"/><ComboBoxItem Content="只看目前分支"/>
+                    </ComboBox>
+                    <ComboBox x:Name="OrderBox" SelectedIndex="0" SelectionChanged="Query_Changed" Margin="0,0,6,0" AutomationProperties.Name="排序">
+                      <ComboBoxItem Content="依日期"/><ComboBoxItem Content="依分支"/>
+                    </ComboBox>
+                    <ComboBox x:Name="SearchKindBox" SelectedIndex="0" Margin="0,0,2,0" AutomationProperties.Name="搜尋欄位">
+                      <ComboBoxItem Content="訊息"/><ComboBoxItem Content="作者"/><ComboBoxItem Content="檔案路徑"/><ComboBoxItem Content="程式內容"/><ComboBoxItem Content="SHA"/>
+                    </ComboBox>
+                    <TextBox x:Name="SearchBox" Width="160" KeyDown="Search_KeyDown" Tag="搜尋，按 Enter" ToolTip="Ctrl+F" AutomationProperties.Name="搜尋 commit"/>
+                    <Button x:Name="ClearSearch" Content="清除" Margin="4,0,0,0" Visibility="Collapsed" Click="ClearSearch_Click"/>
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+              <Grid>
+                <!-- 歷史 -->
+                <Grid x:Name="HistoryView">
+                  <Grid.RowDefinitions><RowDefinition Height="1.1*" MinHeight="100"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="120"/></Grid.RowDefinitions>
+                  <ListView x:Name="CommitList" BorderThickness="0" SelectionMode="Extended" SelectionChanged="Commit_Selected" SizeChanged="CommitList_SizeChanged" ScrollViewer.ScrollChanged="CommitList_Scrolled"
+                            VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.CacheLength="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="歷史紀錄">
+                    <ListView.ContextMenu><ContextMenu Opened="CommitMenu_Opened"/></ListView.ContextMenu>
+                    <ListView.ItemContainerStyle>
+                      <Style TargetType="ListViewItem">
+                        <Setter Property="Height" Value="26"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+                        <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+                        <EventSetter Event="MouseDoubleClick" Handler="Commit_DoubleClick"/>
+                        <Setter Property="Template">
+                          <Setter.Value>
+                            <ControlTemplate TargetType="ListViewItem">
+                              <Border x:Name="B" Background="Transparent"><GridViewRowPresenter Columns="{TemplateBinding GridView.ColumnCollection}"/></Border>
+                              <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#EEF2F5"/></Trigger>
+                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="B" Property="Background" Value="#CFE3F5"/></Trigger>
+                              </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                          </Setter.Value>
+                        </Setter>
+                      </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.View>
+                      <GridView>
+                        <GridViewColumn x:Name="GraphColumn" Header="分支圖" Width="90"><GridViewColumn.CellTemplate><DataTemplate><local:GraphCell Margin="-6,0"/></DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
+                        <GridViewColumn x:Name="SubjectColumn" Header="說明" Width="500"><GridViewColumn.CellTemplate><DataTemplate><local:SubjectCell/></DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
+                        <GridViewColumn x:Name="AuthorColumn" Header="作者" Width="110"><GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Author}" ToolTip="{Binding Email}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
+                        <GridViewColumn x:Name="DateColumn" Header="日期" Width="125"><GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding DateText}" VerticalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
+                        <GridViewColumn x:Name="HashColumn" Header="SHA" Width="76"><GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding ShortHash}" FontFamily="Consolas" VerticalAlignment="Center"/></DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
+                      </GridView>
+                    </ListView.View>
+                  </ListView>
+                  <TextBlock x:Name="HistoryMessage" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                  <GridSplitter Grid.Row="1" Height="4" HorizontalAlignment="Stretch"/>
+                  <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="360" MinWidth="200"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*" MinWidth="200"/></Grid.ColumnDefinitions>
+                    <DockPanel>
+                      <TextBox x:Name="CommitDetail" DockPanel.Dock="Top" IsReadOnly="True" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Line}" Padding="10,6" TextWrapping="Wrap" MaxHeight="130" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="commit 內容"/>
+                      <DockPanel DockPanel.Dock="Top" Margin="10,6">
+                        <TextBlock x:Name="FileHeader" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <TextBox x:Name="FileFilter" TextChanged="FileFilter_Changed" Tag="篩選檔案路徑" AutomationProperties.Name="篩選檔案路徑"/>
+                      </DockPanel>
+                      <ListBox x:Name="FileList" SelectionMode="Extended" SelectionChanged="File_Selected" ItemTemplate="{StaticResource FileRow}" AutomationProperties.Name="變更的檔案">
+                        <ListBox.ContextMenu><ContextMenu Opened="FileMenu_Opened"/></ListBox.ContextMenu>
+                      </ListBox>
+                    </DockPanel>
+                    <GridSplitter Grid.Column="1" Width="4"/>
+                    <local:DiffPane x:Name="HistoryDiff" Grid.Column="2"/>
+                  </Grid>
+                </Grid>
+
+                <!-- 工作區 -->
+                <Grid x:Name="WorkView" Visibility="Collapsed">
+                  <Grid.RowDefinitions><RowDefinition Height="*" MinHeight="150"/><RowDefinition Height="Auto"/><RowDefinition Height="160" MinHeight="110"/></Grid.RowDefinitions>
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="400" MinWidth="220"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*" MinWidth="200"/></Grid.ColumnDefinitions>
+                    <Grid>
+                      <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="1.3*"/></Grid.RowDefinitions>
+                      <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="10,6">
+                          <Button x:Name="UnstageAll" DockPanel.Dock="Right" Content="全部取消" Click="UnstageAll_Click" Margin="6,0,0,0"/>
+                          <Button x:Name="UnstageSelected" DockPanel.Dock="Right" Content="取消暫存選取" Click="UnstageSelected_Click"/>
+                          <TextBlock x:Name="StagedHeader" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <ListBox x:Name="StagedList" SelectionMode="Extended" SelectionChanged="Work_Selected" MouseDoubleClick="Work_DoubleClick" ItemTemplate="{StaticResource FileRow}" AutomationProperties.Name="已暫存的檔案">
+                          <ListBox.ContextMenu><ContextMenu Opened="FileMenu_Opened"/></ListBox.ContextMenu>
+                        </ListBox>
+                      </DockPanel>
+                      <GridSplitter Grid.Row="1" Height="4" HorizontalAlignment="Stretch"/>
+                      <DockPanel Grid.Row="2">
+                        <DockPanel DockPanel.Dock="Top" Margin="10,6">
+                          <Button x:Name="StageAll" DockPanel.Dock="Right" Content="全部暫存" Click="StageAll_Click" Margin="6,0,0,0"/>
+                          <Button x:Name="StageSelected" DockPanel.Dock="Right" Content="暫存選取" Click="StageSelected_Click"/>
+                          <TextBlock x:Name="UnstagedHeader" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <ListBox x:Name="UnstagedList" SelectionMode="Extended" SelectionChanged="Work_Selected" MouseDoubleClick="Work_DoubleClick" ItemTemplate="{StaticResource FileRow}" AutomationProperties.Name="未暫存的檔案">
+                          <ListBox.ContextMenu><ContextMenu Opened="FileMenu_Opened"/></ListBox.ContextMenu>
+                        </ListBox>
+                      </DockPanel>
+                    </Grid>
+                    <GridSplitter Grid.Column="1" Width="4"/>
+                    <local:DiffPane x:Name="WorkDiff" Grid.Column="2"/>
+                  </Grid>
+                  <GridSplitter Grid.Row="1" Height="4" HorizontalAlignment="Stretch"/>
+                  <DockPanel Grid.Row="2" Margin="10,6,10,8">
+                    <TextBlock x:Name="CommitAs" DockPanel.Dock="Top" Foreground="{StaticResource Muted}" Margin="0,0,0,4"/>
+                    <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                      <Button x:Name="CommitButton" DockPanel.Dock="Right" Content="Commit" MinWidth="110" Click="Commit_Click" ToolTip="Ctrl+Enter"/>
+                      <WrapPanel VerticalAlignment="Center">
+                        <CheckBox x:Name="Amend" Content="修改上一筆 commit (amend)" Margin="0,0,16,0" Click="Amend_Click"/>
+                        <CheckBox x:Name="PushAfter" Content="完成後 Push" Margin="0,0,16,0"/>
+                        <CheckBox x:Name="NoVerify" Content="略過 hook"/>
+                      </WrapPanel>
+                    </DockPanel>
+                    <TextBox x:Name="CommitMessage" Tag="commit 訊息（Ctrl+Enter 提交）" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="commit 訊息"/>
+                  </DockPanel>
+                </Grid>
+              </Grid>
+            </DockPanel>
+          </Grid>
+        </DockPanel>
+      </Grid>
+    </DockPanel>
+  </Grid>
+</Window>
