@@ -62,7 +62,30 @@
       <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="10,7">
         <TextBlock x:Name="RepoSummary" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
       </Border>
-      <ListBox x:Name="RepoList" ItemContainerStyle="{StaticResource SidebarRow}" SelectionChanged="Repo_Selected" MouseDoubleClick="Repo_DoubleClick" Padding="0,6"
+      <DockPanel DockPanel.Dock="Top" Margin="12,6,8,2">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button x:Name="ExpandAllGroups" Style="{StaticResource SidebarMiniButton}"
+                  Command="{x:Static local:RepoGroups.ExpandAllCommand}" CommandTarget="{Binding ElementName=RepoList}"
+                  ToolTip="展開所有專案分組" AutomationProperties.Name="全部展開">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE70D;" FontFamily="{StaticResource Icons}" FontSize="9" Margin="0,1,4,0" VerticalAlignment="Center"/>
+              <TextBlock Text="全部展開" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+          <Button x:Name="CollapseAllGroups" Style="{StaticResource SidebarMiniButton}" Margin="2,0,0,0"
+                  Command="{x:Static local:RepoGroups.CollapseAllCommand}" CommandTarget="{Binding ElementName=RepoList}"
+                  ToolTip="收起所有專案分組" AutomationProperties.Name="全部收起">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE70E;" FontFamily="{StaticResource Icons}" FontSize="9" Margin="0,1,4,0" VerticalAlignment="Center"/>
+              <TextBlock Text="全部收起" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+        </StackPanel>
+        <TextBlock Text="專案分組" FontSize="11.5" Foreground="{StaticResource Hint}" VerticalAlignment="Center"/>
+      </DockPanel>
+      <ListBox x:Name="RepoList" local:RepoGroups.Enable="True" ItemContainerStyle="{StaticResource SidebarRow}"
+               AllowDrop="True" PreviewMouseLeftButtonDown="Repo_LeftDown" PreviewMouseMove="Repo_MouseMove" DragOver="Repo_DragOver" DragLeave="Repo_DragLeave" Drop="Repo_Drop"
+               SelectionChanged="Repo_Selected" MouseDoubleClick="Repo_DoubleClick" Padding="0,2,0,6"
                VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.CacheLength="0" AutomationProperties.Name="專案清單">
         <ListBox.ContextMenu><ContextMenu Opened="RepoMenu_Opened"/></ListBox.ContextMenu>
         <ListBox.GroupStyle>
@@ -72,41 +95,53 @@
                 <Setter Property="Template">
                   <Setter.Value>
                     <ControlTemplate TargetType="GroupItem">
-                      <Expander IsExpanded="True" Margin="0,4,0,8">
-                        <Expander.Template>
-                          <ControlTemplate TargetType="Expander">
-                            <StackPanel>
-                              <ToggleButton IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" Focusable="False">
-                                <ToggleButton.Template>
-                                  <ControlTemplate TargetType="ToggleButton">
-                                    <Border x:Name="H" Background="Transparent" CornerRadius="6" Margin="8,2,8,3" Padding="8,5" SnapsToDevicePixels="True">
-                                      <DockPanel>
-                                        <TextBlock x:Name="Arrow" DockPanel.Dock="Right" Text="&#xE76C;" FontFamily="{StaticResource Icons}" FontSize="10" Foreground="{StaticResource Accent}" VerticalAlignment="Center"/>
-                                        <ContentPresenter VerticalAlignment="Center"/>
-                                      </DockPanel>
+                      <Grid>
+                        <Expander local:RepoGroups.Track="True" IsExpanded="True" Margin="0,2,0,4">
+                          <Expander.Template>
+                            <ControlTemplate TargetType="Expander">
+                              <StackPanel>
+                                <ToggleButton IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" Focusable="False">
+                                  <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                      <Border x:Name="H" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6" Margin="8,2,8,3" Padding="8,5" SnapsToDevicePixels="True">
+                                        <DockPanel>
+                                          <TextBlock x:Name="Arrow" DockPanel.Dock="Right" Text="&#xE76C;" FontFamily="{StaticResource Icons}" FontSize="10" Foreground="{StaticResource Accent}" VerticalAlignment="Center"/>
+                                          <ContentPresenter VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                      </Border>
+                                      <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="Text" Value="&#xE70D;"/></Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="H" Property="Background" Value="{StaticResource RowHover}"/></Trigger>
+                                        <DataTrigger Binding="{Binding (local:RepoGroups.DropCue), RelativeSource={RelativeSource AncestorType=GroupItem}}" Value="Into">
+                                          <Setter TargetName="H" Property="Background" Value="{StaticResource SidebarSelectedBg}"/>
+                                          <Setter TargetName="H" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                        </DataTrigger>
+                                      </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                  </ToggleButton.Template>
+                                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Name, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Accent}" VerticalAlignment="Center"/>
+                                    <Border Background="{StaticResource GroupCountBg}" CornerRadius="8" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                                      <TextBlock Text="{Binding ItemCount, Mode=OneWay}" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource Muted}"/>
                                     </Border>
-                                    <ControlTemplate.Triggers>
-                                      <Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="Text" Value="&#xE70D;"/></Trigger>
-                                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="H" Property="Background" Value="{StaticResource RowHover}"/></Trigger>
-                                    </ControlTemplate.Triggers>
-                                  </ControlTemplate>
-                                </ToggleButton.Template>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                  <TextBlock Text="{Binding Name, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Accent}" VerticalAlignment="Center"/>
-                                  <Border Background="{StaticResource GroupCountBg}" CornerRadius="8" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding ItemCount, Mode=OneWay}" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource Muted}"/>
-                                  </Border>
-                                </StackPanel>
-                              </ToggleButton>
-                              <ContentPresenter x:Name="Content"/>
-                            </StackPanel>
-                            <ControlTemplate.Triggers>
-                              <Trigger Property="IsExpanded" Value="False"><Setter TargetName="Content" Property="Visibility" Value="Collapsed"/></Trigger>
-                            </ControlTemplate.Triggers>
-                          </ControlTemplate>
-                        </Expander.Template>
-                        <ItemsPresenter/>
-                      </Expander>
+                                  </StackPanel>
+                                </ToggleButton>
+                                <ContentPresenter x:Name="Content"/>
+                              </StackPanel>
+                              <ControlTemplate.Triggers>
+                                <Trigger Property="IsExpanded" Value="False"><Setter TargetName="Content" Property="Visibility" Value="Collapsed"/></Trigger>
+                              </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                          </Expander.Template>
+                          <ItemsPresenter/>
+                        </Expander>
+                        <Border x:Name="GroupDropBefore" Height="2" VerticalAlignment="Top" Margin="10,0,10,0" CornerRadius="1" Background="{StaticResource Accent}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                        <Border x:Name="GroupDropAfter" Height="2" VerticalAlignment="Bottom" Margin="10,0,10,0" CornerRadius="1" Background="{StaticResource Accent}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                      </Grid>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="local:RepoGroups.DropCue" Value="Before"><Setter TargetName="GroupDropBefore" Property="Visibility" Value="Visible"/></Trigger>
+                        <Trigger Property="local:RepoGroups.DropCue" Value="After"><Setter TargetName="GroupDropAfter" Property="Visibility" Value="Visible"/></Trigger>
+                      </ControlTemplate.Triggers>
                     </ControlTemplate>
                   </Setter.Value>
                 </Setter>

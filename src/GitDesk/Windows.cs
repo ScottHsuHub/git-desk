@@ -1,11 +1,102 @@
 using System.Collections.ObjectModel;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 
 namespace GitDesk;
+
+/// <summary>專案分組清單的「全部展開／全部收起」命令與狀態記憶。</summary>
+public static class RepoGroups
+{
+    public static readonly RoutedCommand ExpandAllCommand = new(nameof(ExpandAllCommand), typeof(RepoGroups));
+    public static readonly RoutedCommand CollapseAllCommand = new(nameof(CollapseAllCommand), typeof(RepoGroups));
+
+    sealed class State
+    {
+        public bool DefaultExpanded = true;
+        public readonly Dictionary<string, bool> Overrides = [];
+    }
+
+    static readonly ConditionalWeakTable<ListBox, State> States = new();
+    static State StateOf(ListBox list) => States.GetOrCreateValue(list);
+
+    public static readonly DependencyProperty EnableProperty = DependencyProperty.RegisterAttached(
+        "Enable", typeof(bool), typeof(RepoGroups), new PropertyMetadata(false, OnEnableChanged));
+    public static bool GetEnable(DependencyObject obj) => (bool)obj.GetValue(EnableProperty);
+    public static void SetEnable(DependencyObject obj, bool value) => obj.SetValue(EnableProperty, value);
+
+    public static readonly DependencyProperty TrackProperty = DependencyProperty.RegisterAttached(
+        "Track", typeof(bool), typeof(RepoGroups), new PropertyMetadata(false, OnTrackChanged));
+    public static bool GetTrack(DependencyObject obj) => (bool)obj.GetValue(TrackProperty);
+    public static void SetTrack(DependencyObject obj, bool value) => obj.SetValue(TrackProperty, value);
+
+    /// <summary>拖放排序提示：""、"Before"、"After"、"Into"。</summary>
+    public static readonly DependencyProperty DropCueProperty = DependencyProperty.RegisterAttached(
+        "DropCue", typeof(string), typeof(RepoGroups), new PropertyMetadata(""));
+    public static string GetDropCue(DependencyObject obj) => (string)obj.GetValue(DropCueProperty);
+    public static void SetDropCue(DependencyObject obj, string value) => obj.SetValue(DropCueProperty, value);
+
+    static void OnEnableChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not ListBox list || e.NewValue is not true) return;
+        list.CommandBindings.Add(new CommandBinding(ExpandAllCommand, (_, _) => SetAll(list, true)));
+        list.CommandBindings.Add(new CommandBinding(CollapseAllCommand, (_, _) => SetAll(list, false)));
+    }
+
+    static void OnTrackChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not Expander exp || e.NewValue is not true) return;
+        void Apply()
+        {
+            if (FindAncestor<ListBox>(exp) is not { } list) return;
+            var st = StateOf(list);
+            var key = (exp.DataContext as CollectionViewGroup)?.Name?.ToString();
+            exp.IsExpanded = key is not null && st.Overrides.TryGetValue(key, out var saved) ? saved : st.DefaultExpanded;
+        }
+        void Remember()
+        {
+            if (FindAncestor<ListBox>(exp) is not { } list) return;
+            if ((exp.DataContext as CollectionViewGroup)?.Name?.ToString() is { } key)
+                StateOf(list).Overrides[key] = exp.IsExpanded;
+        }
+        exp.Loaded += (_, _) => Apply();
+        exp.DataContextChanged += (_, _) => Apply();
+        exp.Expanded += (_, _) => Remember();
+        exp.Collapsed += (_, _) => Remember();
+    }
+
+    static void SetAll(ListBox list, bool expanded)
+    {
+        var st = StateOf(list);
+        st.DefaultExpanded = expanded;
+        st.Overrides.Clear();
+        foreach (var exp in FindDescendants<Expander>(list)) exp.IsExpanded = expanded;
+    }
+
+    static T? FindAncestor<T>(DependencyObject d) where T : DependencyObject
+    {
+        while (d is not null)
+        {
+            d = VisualTreeHelper.GetParent(d);
+            if (d is T t) return t;
+        }
+        return null;
+    }
+
+    static IEnumerable<T> FindDescendants<T>(DependencyObject d) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+        {
+            var c = VisualTreeHelper.GetChild(d, i);
+            if (c is T t) yield return t;
+            foreach (var x in FindDescendants<T>(c)) yield return x;
+        }
+    }
+}
 
 /// <summary>自訂視窗標題列的命令與最大化邊距處理，讓主視窗支援拖拉、最小化、最大化／還原、關閉。</summary>
 public static class TitleBar

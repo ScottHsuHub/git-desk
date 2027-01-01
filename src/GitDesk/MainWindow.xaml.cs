@@ -130,14 +130,47 @@ public partial class MainWindow : Window
     // ---- 專案清單 ----
     void ShowRepos()
     {
+        ApplyRepoOrder();
+        _ = ScanAsync(Restart(ref _statusCts));
+    }
+
+    /// <summary>依照目前設定的群組與專案順序重建清單檢視，不重新掃描 git 狀態。</summary>
+    void ApplyRepoOrder()
+    {
         var old = _repos.Concat(_tabs).DistinctBy(r => r.Path).ToDictionary(r => r.Path);
         _repos = _settings.Repos.Select(e => old.GetValueOrDefault(e.Path) ?? new RepoItem(e)).ToList();
-        var view = new ListCollectionView(_repos) { Filter = o => RepoMatches((RepoItem)o) };
+        var view = new ListCollectionView(_repos)
+        {
+            Filter = o => RepoMatches((RepoItem)o),
+            CustomSort = new RepoComparer(_settings),
+        };
         view.GroupDescriptions!.Add(new PropertyGroupDescription(nameof(RepoItem.Group)));
-        view.SortDescriptions.Add(new(nameof(RepoItem.Group), ListSortDirection.Ascending));
-        view.SortDescriptions.Add(new(nameof(RepoItem.Name), ListSortDirection.Ascending));
         Sync(() => { RepoList.ItemsSource = view; RepoList.SelectedItem = _repo; });
-        _ = ScanAsync(Restart(ref _statusCts));
+    }
+
+    sealed class RepoComparer : System.Collections.IComparer
+    {
+        readonly Dictionary<string, int> _groups;
+        readonly Dictionary<RepoEntry, int>? _repos;
+        public RepoComparer(Settings settings)
+        {
+            _groups = settings.OrderedGroups().Select((g, i) => (g, i)).ToDictionary(x => x.g, x => x.i);
+            if (settings.CustomRepoOrder == true)
+                _repos = settings.Repos.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
+        }
+        public int Compare(object? x, object? y)
+        {
+            if (x is not RepoItem a || y is not RepoItem b) return 0;
+            int ga = _groups.GetValueOrDefault(a.Group, int.MaxValue), gb = _groups.GetValueOrDefault(b.Group, int.MaxValue);
+            int c = ga != gb ? ga.CompareTo(gb) : StringComparer.OrdinalIgnoreCase.Compare(a.Group, b.Group);
+            if (c != 0) return c;
+            if (_repos is not null)
+            {
+                int ra = _repos.GetValueOrDefault(a.Entry, int.MaxValue), rb = _repos.GetValueOrDefault(b.Entry, int.MaxValue);
+                if (ra != rb) return ra.CompareTo(rb);
+            }
+            return StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name);
+        }
     }
 
     /// <summary>程式自己改選取時，不要觸發使用者選取的處理。</summary>
@@ -219,7 +252,7 @@ public partial class MainWindow : Window
     {
         var r = RepoList.SelectedItem as RepoItem;
         var move = Item("移到分組", () => { }, r is not null);
-        foreach (var g in _settings.Repos.Select(x => x.Group).Distinct().Order()) { var i = Item(g, () => MoveTo(r!, g)); i.IsChecked = g == r?.Group; move.Items.Add(i); }
+        foreach (var g in _settings.OrderedGroups()) { var i = Item(g, () => MoveTo(r!, g)); i.IsChecked = g == r?.Group; move.Items.Add(i); }
         move.Items.Add(new Separator());
         move.Items.Add(Item("新分組…", () => { var f = new Form("新分組", "建立分組").Text("name", "分組名稱").Validate(x => x["name"] == "" ? "請輸入名稱" : null); if (f.Show(this)) MoveTo(r!, f["name"]); }));
         Fill((ContextMenu)s,
@@ -230,7 +263,7 @@ public partial class MainWindow : Window
         ]);
     }
 
-    void MoveTo(RepoItem r, string group) { r.Entry.Group = group; _settings.Save(); RefreshRepoView(); }
+    void MoveTo(RepoItem r, string group) { _settings.MoveRepo(r.Entry, group, null, true); _settings.Save(); ApplyRepoOrder(); }
 
     // ---- 分頁 ----
     void Repo_Selected(object s, SelectionChangedEventArgs e) { if (!_syncing && RepoList.SelectedItem is RepoItem r) OpenRepo(r, false); }

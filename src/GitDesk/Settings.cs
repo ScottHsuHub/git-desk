@@ -16,11 +16,62 @@ public sealed class RepoEntry
 public sealed class Settings
 {
     public List<RepoEntry> Repos { get; set; } = [];
+    public List<string>? GroupOrder { get; set; }
+    public bool? CustomRepoOrder { get; set; }
     public List<string> Tabs { get; set; } = [];
     public string? ActiveTab { get; set; }
     /// <summary>使用者選擇不要再提醒的版本。</summary>
     public string? SkipVersion { get; set; }
     bool _readOnly;
+
+    /// <summary>回傳目前所有分組的顯示順序：有自訂順序就照自訂，其餘依名稱排序。</summary>
+    public List<string> OrderedGroups()
+    {
+        var existing = Repos.Select(r => r.Group).Distinct().ToList();
+        var set = existing.ToHashSet();
+        var result = new List<string>(existing.Count);
+        if (GroupOrder is not null)
+            foreach (var g in GroupOrder)
+                if (set.Remove(g)) result.Add(g);
+        foreach (var g in set.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)) result.Add(g);
+        return result;
+    }
+
+    public void MoveGroup(string fromGroup, string toGroup, bool after)
+    {
+        if (fromGroup == toGroup) return;
+        var order = OrderedGroups();
+        if (!order.Remove(fromGroup)) return;
+        int idx = order.IndexOf(toGroup);
+        if (idx < 0) order.Add(fromGroup);
+        else order.Insert(after ? idx + 1 : idx, fromGroup);
+        GroupOrder = order;
+    }
+
+    public void MoveRepo(RepoEntry from, string targetGroup, RepoEntry? targetRepo, bool after)
+    {
+        if (CustomRepoOrder != true)
+        {
+            var groupRank = OrderedGroups().Select((g, i) => (g, i)).ToDictionary(x => x.g, x => x.i);
+            Repos = Repos
+                .OrderBy(r => groupRank.GetValueOrDefault(r.Group, int.MaxValue))
+                .ThenBy(r => Path.GetFileName(r.Path), StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            CustomRepoOrder = true;
+        }
+        if (targetRepo == from && from.Group == targetGroup) return;
+        from.Group = targetGroup;
+        if (GroupOrder is not null && !GroupOrder.Contains(targetGroup)) GroupOrder.Add(targetGroup);
+        Repos.Remove(from);
+        if (targetRepo is not null && targetRepo != from && Repos.IndexOf(targetRepo) is >= 0 and var idx)
+        {
+            Repos.Insert(after ? idx + 1 : idx, from);
+            return;
+        }
+        int lastInGroup = Repos.FindLastIndex(r => r.Group == targetGroup);
+        if (lastInGroup >= 0) Repos.Insert(lastInGroup + 1, from);
+        else Repos.Add(from);
+    }
 
     static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".git-desk", "settings.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
