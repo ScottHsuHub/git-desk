@@ -108,3 +108,7 @@ src\GitDesk\bin\Release\net10.0-windows\GitDesk.exe --bench <repo> <commit> <輸
 - 改名的檔案、未追蹤的檔案只能整個暫存，不能只暫存幾行。
 - 只有換行格式不同的行，看起來會是兩行一樣的內容。
 - 單行超過 6,000 bytes 會截斷顯示（不影響暫存）；UTF-16 檔案會被當成二進位。
+
+## 授權
+
+Git Desk 以 [MIT](LICENSE) 授權。
