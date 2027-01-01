@@ -218,7 +218,7 @@
               <Border DockPanel.Dock="Top" Padding="8,8,8,6" BorderBrush="{StaticResource LineSubtle}" BorderThickness="0,0,0,1">
                 <TextBox x:Name="RefFilter" TextChanged="RefFilter_Changed" Tag="篩選分支與標籤" AutomationProperties.Name="篩選分支與標籤"/>
               </Border>
-              <TreeView x:Name="RefTree" Background="Transparent" BorderThickness="0" Padding="2,4" SelectedItemChanged="Ref_Selected" MouseDoubleClick="Ref_DoubleClick" PreviewMouseRightButtonDown="Ref_RightDown"
+              <TreeView x:Name="RefTree" Background="Transparent" BorderThickness="0" Padding="2,4" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectedItemChanged="Ref_Selected" MouseDoubleClick="Ref_DoubleClick" PreviewMouseRightButtonDown="Ref_RightDown"
                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.CacheLength="0" AutomationProperties.Name="分支與標籤">
                 <TreeView.ContextMenu><ContextMenu Opened="RefMenu_Opened"/></TreeView.ContextMenu>
                 <TreeView.ItemContainerStyle>

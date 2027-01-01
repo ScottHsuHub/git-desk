@@ -268,4 +268,23 @@ public sealed class UiTests
         Assert.Equal("two\none", r.Run("log", "--format=%s").ReplaceLineEndings("\n")); Assert.Equal("3\n", r.Read("a"));
         w.Close();
     });
+
+    /// <summary>樣式改版時容易壞、但操作流程測不到的地方。</summary>
+    [Fact]
+    public Task Layout_holds() => OnUi(async () =>
+    {
+        using var r = new TempRepo(true);
+        r.Write("a", "1\n"); r.Commit("one"); r.Run("push", "-u", "origin", "main"); r.Write("a", "2\n"); r.Commit("two");
+        r.Write("a", "3\n"); r.Run("stash", "push", "-m", "a very long stash description that is wider than the whole branch panel");
+        var d = new Driver(r); var w = d.W;
+        w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle();
+        var badge = Find<TextBlock>(w.RefTree).Single(t => t.Text == "↑1"); // 有長名稱時，數量也不能被推到畫面外
+        Assert.InRange(badge.TransformToAncestor(w.RefTree).Transform(new(badge.ActualWidth, 0)).X, 1, w.RefTree.ActualWidth);
+
+        var list = new ListBox { ItemsSource = Enumerable.Range(0, 14647).ToList() };
+        var box = new Window { Content = list, Width = 360, Height = 200, Left = -4000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false, ShowInTaskbar = false };
+        box.Show(); await w.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+        Assert.InRange(Find<Thumb>(list).First(t => t.ActualHeight > 0).ActualHeight, 24, 100); // 清單很長時，捲軸把手還要抓得到
+        box.Close(); w.Close();
+    });
 }
