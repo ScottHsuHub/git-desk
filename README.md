@@ -22,13 +22,14 @@ dotnet run --project src\GitDesk -c Release
 
 | 區塊 | 內容 |
 |---|---|
-| 專案清單 | 第一次啟動匯入 SourceTree 書籤，可分組、搜尋、只看有變更的、全部 Fetch、Clone、建立 repo。`●` 未提交、`↑` 未推送、`↓` 遠端較新 |
+| 專案清單 | 第一次啟動匯入 SourceTree 書籤，可搜尋、只看有變更的、全部 Fetch、Clone、建立 repo。`●` 未提交、`↑` 未推送、`↓` 遠端較新 |
 | 分頁 | 單擊專案開暫時分頁（斜體，會被下一個換掉），雙擊固定。下次啟動會還原 |
 | 分支樹 | 本機、遠端、標籤、Stash、worktree、子模組；單擊跳到 commit，雙擊切換分支，右鍵是全部操作。把分支拖到另一條上，可以選合併或 rebase |
 | 歷史與分支圖 | 所有分支的線圖，捲到底自動接著載入；可搜尋訊息、作者、路徑、程式內容、SHA；選兩筆會比較差異 |
 | 只看或隱藏分支 | 在分支樹對分支、資料夾、遠端或標籤按右鍵，分支圖可以只看那幾條，或把它們藏起來；每個專案各自記住 |
 | 復原 | 退回上一步：commit、切換、合併、Pull、rebase、重設、cherry-pick、revert、建立／刪除／改名本機分支。可以連續退，關掉程式就清空 |
 | 衝突預先檢查 | 合併、rebase、Pull 之前先試算，列出可能衝突的檔案，不動工作目錄 |
+| 分組 | 按「新分組」先建空的，再把專案拖進去；分組上按右鍵可以直接加入資料夾（能一次選多個）、改名、刪除。用 Ctrl 或 Shift 選多個專案，可以一起拖，或按右鍵「移到分組」。分組和專案的順序也用拖的，拖過專案順序後，可以在分組的右鍵選單改回依名稱排序 |
 | Claude、Codex session | 專案清單會標出有幾個 session 開著（藍色是執行中、黃色是等你回覆）。「Session」頁列出這個專案的 session，顯示步驟、正在做什麼和最近的對話；右鍵可以複製接續指令 |
 | 對 session 發問 | 在 Session 頁下方輸入問題（Ctrl+Enter 送出）接著問，或按「新提問」開新的。邊回答邊顯示，可以停止。**只會讀檔案，不會修改**；正開著的 session 會另開一份副本來問，原本的不受影響 |
 | commit 右鍵 | 建分支、標籤、切換、合併、rebase、整理 commit（互動式 rebase）、重設、cherry-pick、revert、匯出 patch／zip、網頁開啟 |
@@ -57,7 +58,7 @@ dotnet run --project src\GitDesk -c Release
 | `Palette.cs` | Ctrl+P 搜尋框 |
 | `Ops.cs` | 多步驟或要特別小心的寫入操作、錯誤訊息的白話說明 |
 | `Updater.cs` | 查 GitHub Release、下載並核對、啟動安裝檔；畫面在 `MainWindow.Update.cs` |
-| `MainWindow.*.cs` | `History` 歷史與分支樹、`Work` 工作區、`Actions` 選單與對話框、`Filter` 只看或隱藏分支、`Undo` 復原、`Drag` 拖曳合併、`Sessions` session 清單和進度 |
+| `MainWindow.*.cs` | `History` 歷史與分支樹、`Work` 工作區、`Actions` 選單與對話框、`Filter` 只看或隱藏分支、`Undo` 復原、`Drag` 拖曳合併和調整專案清單、`Sessions` session 清單和進度 |
 
 開發時要注意：
 
@@ -89,6 +90,8 @@ src\GitDesk\bin\Release\net10.0-windows\GitDesk.exe --bench <repo> <commit> <輸
 
 - 沒有 Git-flow 按鈕、Git LFS 管理、bisect、自訂動作、語法上色、深色主題、檔案樹狀檢視。
 - 復原只處理本機：推送、捨棄變更、stash、標籤不能復原；hard 重設能找回 commit，但找不回沒提交的變更。在終端機或其他程式動過分支之後，之前的步驟就不能復原。
+- 沒有指定分組就加入的專案，會先放在以上層資料夾命名的分組；這種分組空了會自動消失，自己取名的會留著。
+- 分組的展開、收起只記到關閉程式為止。
 - 拖曳合併只在左側的分支樹，不能拖分支圖上的標籤。
 - rebase 的衝突檢查是用合併試算的，實際衝突的檔案可能不同。
 - 隱藏的分支如果有標籤指著，commit 還是會出現，要連標籤一起隱藏。

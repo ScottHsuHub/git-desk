@@ -45,7 +45,7 @@
       </DockPanel>
     </Border>
     <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition x:Name="RepoColumn" Width="242" MinWidth="170"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition x:Name="RepoColumn" Width="242" MinWidth="210"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
 
     <!-- 專案清單 -->
     <DockPanel Background="{StaticResource Panel}">
@@ -63,7 +63,14 @@
         <TextBlock x:Name="RepoSummary" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
       </Border>
       <DockPanel DockPanel.Dock="Top" Margin="12,6,8,2">
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button x:Name="NewGroupButton" DockPanel.Dock="Left" Style="{StaticResource SidebarMiniButton}" Click="NewGroup_Click"
+                ToolTip="建立空的分組，再把專案拖進去" AutomationProperties.Name="新分組">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="&#xE710;" FontFamily="{StaticResource Icons}" FontSize="9" Margin="0,1,4,0" VerticalAlignment="Center"/>
+            <TextBlock Text="新分組" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
           <Button x:Name="ExpandAllGroups" Style="{StaticResource SidebarMiniButton}"
                   Command="{x:Static local:RepoGroups.ExpandAllCommand}" CommandTarget="{Binding ElementName=RepoList}"
                   ToolTip="展開所有專案分組" AutomationProperties.Name="全部展開">
@@ -81,12 +88,11 @@
             </StackPanel>
           </Button>
         </StackPanel>
-        <TextBlock Text="專案分組" FontSize="11.5" Foreground="{StaticResource Hint}" VerticalAlignment="Center"/>
       </DockPanel>
       <ListBox x:Name="RepoList" local:RepoGroups.Enable="True" ItemContainerStyle="{StaticResource SidebarRow}"
-               AllowDrop="True" PreviewMouseLeftButtonDown="Repo_LeftDown" PreviewMouseMove="Repo_MouseMove" DragOver="Repo_DragOver" DragLeave="Repo_DragLeave" Drop="Repo_Drop"
+               SelectionMode="Extended" AllowDrop="True" PreviewMouseLeftButtonDown="Repo_LeftDown" PreviewMouseLeftButtonUp="Repo_LeftUp" PreviewMouseRightButtonDown="Repo_RightDown" PreviewMouseMove="Repo_MouseMove" DragOver="Repo_DragOver" DragLeave="Repo_DragLeave" Drop="Repo_Drop"
                SelectionChanged="Repo_Selected" MouseDoubleClick="Repo_DoubleClick" Padding="0,2,0,6"
-               VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.CacheLength="0" AutomationProperties.Name="專案清單">
+               VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.IsVirtualizingWhenGrouping="True" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.CacheLength="0" AutomationProperties.Name="專案清單">
         <ListBox.ContextMenu><ContextMenu Opened="RepoMenu_Opened"/></ListBox.ContextMenu>
         <ListBox.GroupStyle>
           <GroupStyle>
@@ -96,7 +102,7 @@
                   <Setter.Value>
                     <ControlTemplate TargetType="GroupItem">
                       <Grid>
-                        <Expander local:RepoGroups.Track="True" IsExpanded="True" Margin="0,2,0,4">
+                        <Expander local:RepoGroups.Track="True" IsExpanded="{Binding Name, Mode=OneTime, Converter={x:Static local:RepoGroups.Expanded}}" Margin="0,2,0,4">
                           <Expander.Template>
                             <ControlTemplate TargetType="Expander">
                               <StackPanel>
@@ -119,12 +125,13 @@
                                       </ControlTemplate.Triggers>
                                     </ControlTemplate>
                                   </ToggleButton.Template>
-                                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Name, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Accent}" VerticalAlignment="Center"/>
-                                    <Border Background="{StaticResource GroupCountBg}" CornerRadius="8" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                                  <Grid HorizontalAlignment="Left" VerticalAlignment="Center" ToolTip="{Binding Name, Mode=OneWay}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Name, Mode=OneWay}" TextTrimming="CharacterEllipsis" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Accent}" VerticalAlignment="Center"/>
+                                    <Border Grid.Column="1" Background="{StaticResource GroupCountBg}" CornerRadius="8" Padding="6,1" Margin="6,0,6,0" VerticalAlignment="Center">
                                       <TextBlock Text="{Binding ItemCount, Mode=OneWay}" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource Muted}"/>
                                     </Border>
-                                  </StackPanel>
+                                  </Grid>
                                 </ToggleButton>
                                 <ContentPresenter x:Name="Content"/>
                               </StackPanel>

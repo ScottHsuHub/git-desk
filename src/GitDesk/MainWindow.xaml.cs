@@ -144,8 +144,14 @@ public partial class MainWindow : Window
             Filter = o => RepoMatches((RepoItem)o),
             CustomSort = new RepoComparer(_settings),
         };
-        view.GroupDescriptions!.Add(new PropertyGroupDescription(nameof(RepoItem.Group)));
-        Sync(() => { RepoList.ItemsSource = view; RepoList.SelectedItem = _repo; });
+        var by = new PropertyGroupDescription(nameof(RepoItem.Group));
+        // 要先列出名稱，空的分組才會出現；搜尋和篩選時不列，免得都是空的
+        if (RepoFilter.Text.Trim() == "" && OnlyDirty.IsChecked != true) foreach (var g in _settings.OrderedGroups()) by.GroupNames.Add(g);
+        view.GroupDescriptions!.Add(by);
+        var picked = Picked();
+        Sync(() => RepoList.ItemsSource = view);
+        SelectRepo(_repo);
+        if (picked.Count > 1) Sync(() => { RepoList.UnselectAll(); foreach (var r in picked.Where(view.Contains)) RepoList.SelectedItems.Add(r); });
     }
 
     sealed class RepoComparer : System.Collections.IComparer
@@ -174,6 +180,9 @@ public partial class MainWindow : Window
     }
 
     /// <summary>程式自己改選取時，不要觸發使用者選取的處理。</summary>
+    /// <summary>清單只選這一個，不觸發開啟專案；選了很多個時要先全部取消，不然其他的會留著。</summary>
+    void SelectRepo(RepoItem? r) => Sync(() => { if (RepoList.SelectedItems.Count > 1) RepoList.UnselectAll(); RepoList.SelectedItem = r; });
+
     void Sync(Action a) { bool was = _syncing; _syncing = true; try { a(); } finally { _syncing = was; } }
 
     bool RepoMatches(RepoItem r) =>
@@ -196,7 +205,7 @@ public partial class MainWindow : Window
         }));
         if (ct.IsCancellationRequested || total == 0) return;
         RepoSummary.Text = $"{total} 個專案，{_repos.Count(r => r.Badge != "")} 個有變更或未同步";
-        if (OnlyDirty.IsChecked == true) RefreshRepoView();
+        if (OnlyDirty.IsChecked == true) ApplyRepoOrder();
     }
 
     Task ScanAsync(CancellationToken ct) => ForEachRepo("檢查狀態", 6, ct, r => ScanOne(r, ct));
@@ -228,45 +237,114 @@ public partial class MainWindow : Window
         if (_repo is not null) await ReloadAsync();
     });
 
-    void RefreshRepoView() => Sync(() => { (RepoList.ItemsSource as ICollectionView)?.Refresh(); RepoList.SelectedItem = _repo; });
-    void RepoFilter_Changed(object s, RoutedEventArgs e) => RefreshRepoView();
+    void RepoFilter_Changed(object s, RoutedEventArgs e) => ApplyRepoOrder();
 
     void Refresh() { _ = ScanAsync(Restart(ref _statusCts)); if (_repo is not null) Fire(ReloadAsync); }
 
     void Add_Click(object s, RoutedEventArgs e) => OpenMenu(AddButton, [.. AddItems(), new Separator(), Item("重新整理 (F5)", Refresh)]);
     IEnumerable<object> AddItems() =>
     [
-        Item("加入現有的資料夾…", AddFolder), Item("Clone 遠端專案…", () => Fire(CloneAsync)), Item("建立新的 repo…", () => Fire(InitAsync)),
+        Item("加入現有的資料夾…", () => AddFolder()), Item("Clone 遠端專案…", () => Fire(CloneAsync)), Item("建立新的 repo…", () => Fire(InitAsync)), Item("新分組…", NewGroup),
     ];
 
-    void AddFolder()
+    void AddFolder(string? group = null)
     {
-        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "選擇一個 repo，或放了很多 repo 的資料夾" };
+        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = (group is null ? "" : $"加入到「{group}」：") + "選擇 repo，或放了很多 repo 的資料夾（可以一次選多個）", Multiselect = true };
         if (dlg.ShowDialog(this) != true) return;
-        if (_settings.AddFolder(dlg.FolderName) == 0) { Form.Confirm(this, "加入資料夾", "這個資料夾裡沒有新的 Git 專案。", "關閉"); return; }
+        if (dlg.FolderNames.Sum(f => _settings.AddFolder(f, group)) == 0) { Form.Confirm(this, "加入資料夾", "沒有新的 Git 專案。已經在清單裡的專案，可以直接拖到分組。", "關閉"); return; }
         _settings.Save();
         ShowRepos();
     }
 
+    DependencyObject? _menuAt;
+    void Repo_RightDown(object s, MouseButtonEventArgs e) => _menuAt = e.OriginalSource as DependencyObject;
     void RepoMenu_Opened(object s, RoutedEventArgs e)
     {
-        var r = RepoList.SelectedItem as RepoItem;
-        var move = Item("移到分組", () => { }, r is not null);
-        foreach (var g in _settings.OrderedGroups()) { var i = Item(g, () => MoveTo(r!, g)); i.IsChecked = g == r?.Group; move.Items.Add(i); }
-        move.Items.Add(new Separator());
-        move.Items.Add(Item("新分組…", () => { var f = new Form("新分組", "建立分組").Text("name", "分組名稱").Validate(x => x["name"] == "" ? "請輸入名稱" : null); if (f.Show(this)) MoveTo(r!, f["name"]); }));
-        Fill((ContextMenu)s,
-        [
-            Item("固定成分頁", () => OpenRepo(r!, true), r is not null), move,
-            Item("在檔案總管開啟", () => Explorer(r!.Path), r is not null), Item("複製路徑", () => Ui.Copy(r!.Path), r is not null), new Separator(),
-            Item("從清單移除（不會刪除檔案）", () => { _settings.Repos.Remove(r!.Entry); CloseTab(r); _settings.Save(); ShowRepos(); }, r is not null),
-        ]);
+        var at = _menuAt;
+        _menuAt = null; // 用鍵盤開選單時，就是針對選取的專案
+        Fill((ContextMenu)s, at is null || AncestorOf<ListBoxItem>(at) is not null ? RepoMenu(Picked()) : GroupUnder(at) is { } g ? GroupMenu(g) : AddItems());
     }
 
-    void MoveTo(RepoItem r, string group) { _settings.MoveRepo(r.Entry, group, null, true); _settings.Save(); ApplyRepoOrder(); }
+    internal IEnumerable<object> RepoMenu(List<RepoItem> picked)
+    {
+        var one = picked.Count == 1 ? picked[0] : null;
+        var n = picked.Count > 1 ? $" {picked.Count} 個專案" : "";
+        var move = Item(n == "" ? "移到分組" : $"把{n}移到分組", () => { }, picked.Count > 0);
+        foreach (var g in _settings.OrderedGroups()) { var i = Item(g, () => MoveTo(picked, g)); i.IsChecked = picked.All(r => r.Group == g); move.Items.Add(i); }
+        move.Items.Add(new Separator());
+        move.Items.Add(Item("新分組…", () => { if (AskGroup("新分組", "建立分組") is { } g) ChangeGroups(() => { _settings.AddGroup(g); _settings.MoveRepos(picked.Select(r => r.Entry).ToList(), g, null, true); }); }));
+        return
+        [
+            Item("固定成分頁", () => OpenRepo(one!, true), one is not null), move,
+            Item("在檔案總管開啟", () => Explorer(one!.Path), one is not null), Item("複製路徑", () => Ui.Copy(string.Join("\n", picked.Select(r => r.Path))), picked.Count > 0), new Separator(),
+            Item($"從清單移除{n}（不會刪除檔案）", () => RemoveRepos(picked), picked.Count > 0),
+        ];
+    }
+
+    void RemoveRepos(List<RepoItem> picked)
+    {
+        if (picked.Count > 1 && !Form.Confirm(this, "從清單移除", $"從清單移除這 {picked.Count} 個專案？資料夾和檔案都不會刪除。", "移除")) return;
+        // 正在看的最後關，才不會先切到另一個也要移除的專案
+        foreach (var r in picked.OrderBy(r => r == _repo)) { _settings.Remove(r.Entry); CloseTab(r); }
+        _settings.Save();
+        ShowRepos();
+    }
+
+    // ---- 分組 ----
+    internal IEnumerable<object> GroupMenu(string group)
+    {
+        int n = _settings.Repos.Count(r => r.Group == group);
+        yield return Item("加入現有的資料夾到這個分組…", () => AddFolder(group));
+        yield return new Separator();
+        yield return Item("新分組…", NewGroup);
+        yield return Item("重新命名分組…", () => { if (AskGroup("重新命名分組", "重新命名", group) is { } to && to != group) ChangeGroups(() => _settings.RenameGroup(group, to)); });
+        yield return Item(n == 0 ? "刪除分組" : "刪除分組…", () => { if (n == 0 || Form.Confirm(this, "刪除分組", $"「{group}」裡的 {n} 個專案會移到「{Settings.Ungrouped}」，不會從清單消失，檔案也不會刪除。", "刪除分組")) ChangeGroups(() => _settings.RemoveGroup(group)); }, n == 0 || group != Settings.Ungrouped);
+        if (_settings.CustomRepoOrder != true) yield break;
+        yield return new Separator();
+        yield return Item("所有專案改回依名稱排序", () => ChangeGroups(() => _settings.CustomRepoOrder = null));
+    }
+
+    void NewGroup_Click(object s, RoutedEventArgs e) => NewGroup();
+    void NewGroup()
+    {
+        if (AskGroup("新分組", "建立分組") is not { } g) return;
+        (RepoFilter.Text, OnlyDirty.IsChecked) = ("", false); // 篩選時看不到空的分組
+        ChangeGroups(() => _settings.AddGroup(g));
+        ShowGroup(g);
+        StatusText.Text = $"已建立分組「{g}」。把專案拖進去，或在分組上按右鍵加入資料夾";
+    }
+
+    /// <summary>捲到看得見這個分組。畫面外的分組還沒建立，所以先捲到它前一個分組的最後一個專案。</summary>
+    void ShowGroup(string group)
+    {
+        RepoList.UpdateLayout();
+        if (RepoGroups.Section(RepoList, group) is null && Scroller(RepoList) is { } view)
+        {
+            var before = RepoList.Items.Groups!.Cast<CollectionViewGroup>().TakeWhile(g => g.Name as string != group).LastOrDefault(g => g.ItemCount > 0);
+            if (before is null) view.ScrollToTop();
+            else { RepoList.ScrollIntoView(before.Items[^1]); RepoList.UpdateLayout(); view.ScrollToVerticalOffset(view.VerticalOffset + 80); }
+            RepoList.UpdateLayout();
+        }
+        RepoGroups.Section(RepoList, group)?.BringIntoView();
+    }
+
+    string? AskGroup(string title, string ok, string name = "")
+    {
+        var f = new Form(title, ok).Text("name", "分組名稱", name).Validate(x => x["name"] == "" ? "請輸入名稱"
+            : !Same(x["name"], name) && _settings.OrderedGroups().Any(g => Same(g, x["name"])) ? "已經有這個分組" : null);
+        return f.Show(this) ? f["name"] : null;
+        static bool Same(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
+    }
+
+    void MoveTo(List<RepoItem> repos, string group) => ChangeGroups(() => _settings.MoveRepos(repos.Select(r => r.Entry).ToList(), group, null, true));
+    void ChangeGroups(Action change) { change(); _settings.Save(); ApplyRepoOrder(); }
 
     // ---- 分頁 ----
-    void Repo_Selected(object s, SelectionChangedEventArgs e) { if (!_syncing && RepoList.SelectedItem is RepoItem r) OpenRepo(r, false); }
+    void Repo_Selected(object s, SelectionChangedEventArgs e)
+    {
+        if (_syncing || RepoList.SelectedItems is not [RepoItem r]) return; // 選很多個時不切換專案
+        if (_dragRepos is null) OpenRepo(r, false); else _clicked = r;
+    }
     void Repo_DoubleClick(object s, MouseButtonEventArgs e) { if (RepoList.SelectedItem is RepoItem r && ItemUnder(e) is ListBoxItem) OpenRepo(r, true); }
     void Tab_Selected(object s, SelectionChangedEventArgs e) { if (!_syncing && TabStrip.SelectedItem is RepoItem r) OpenRepo(r, !r.Preview); }
     void Tab_DoubleClick(object s, MouseButtonEventArgs e) { if (((FrameworkElement)s).DataContext is RepoItem r) OpenRepo(r, true); }
@@ -309,7 +387,8 @@ public partial class MainWindow : Window
             }
             else { ClearRepoView(); Fire(ReloadAsync); }
         }
-        Sync(() => { TabStrip.SelectedItem = r; RepoList.SelectedItem = r; });
+        Sync(() => TabStrip.SelectedItem = r);
+        SelectRepo(r);
         SaveTabs();
     }
 
@@ -325,7 +404,7 @@ public partial class MainWindow : Window
             _repoCts.Cancel();
             _repo = null; _snap = null;
             if (_tabs.Count > 0) { var next = _tabs[Math.Min(i, _tabs.Count - 1)]; OpenRepo(next, !next.Preview); }
-            else { RepoView.Visibility = Visibility.Collapsed; Title = "Git Desk"; Sync(() => RepoList.SelectedItem = null); }
+            else { RepoView.Visibility = Visibility.Collapsed; Title = "Git Desk"; SelectRepo(null); }
         }
         SaveTabs();
     }

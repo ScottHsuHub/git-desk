@@ -4,7 +4,7 @@ Set-Location $PSScriptRoot
 dotnet build tests\GitDesk.Tests -v q --nologo
 if ($LASTEXITCODE) { exit 1 }
 # 一個程序只能有一個畫面執行緒，所以每個畫面流程各用一個程序
-$groups = '!~UiTests', '~Everyday_flow', '~Remote_flow', '~Less_common_actions', '~Real_dialogs', '~Layout_holds', '~Update_prompt', '~Issue_links', '~Undo_commits', '~Undo_merges', '~Filter_graph', '~Palette_search', '~Drag_branches', '~Sessions_view', '~Ask_flow'
+$groups = '!~UiTests', '~Everyday_flow', '~Remote_flow', '~Less_common_actions', '~Real_dialogs', '~Layout_holds', '~Update_prompt', '~Issue_links', '~Undo_commits', '~Undo_merges', '~Filter_graph', '~Palette_search', '~Drag_branches', '~Group_projects', '~Many_projects', '~Sessions_view', '~Ask_flow'
 $results = Join-Path ([IO.Path]::GetTempPath()) ("gitdesk-results-" + [guid]::NewGuid())
 # 同時跑太多組會互相搶著啟動 git，每組都變慢到逾時，所以最多 5 組
 $running = @(); $procs = @()

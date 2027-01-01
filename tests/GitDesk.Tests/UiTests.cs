@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Threading;
 using GitDesk;
 using Xunit;
@@ -31,10 +32,10 @@ public sealed class UiTests
         public readonly MainWindow W; readonly TempRepo _r;
         public readonly List<string> Forms = [];
         public Action<Form> Answer = _ => { };
-        public Driver(TempRepo r)
+        public Driver(TempRepo r, Settings? s = null)
         {
             _r = r;
-            var s = Settings.InMemory(); s.Add(r.Dir);
+            if (s is null) { s = Settings.InMemory(); s.Add(r.Dir); }
             Form.Auto = f => { Forms.Add(f.Title); Answer(f); return true; };
             W = new MainWindow(s) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
             W.Show();
@@ -539,6 +540,114 @@ public sealed class UiTests
         Form.Auto = f => { d.Forms.Add(f.Title); return f.Title != "Pull 可能會有衝突"; };
         await d.Tool("Pull"); Assert.Equal(["Pull", "Pull 可能會有衝突"], d.Forms); Assert.Equal(before, r.Run("rev-parse", "HEAD")); Assert.Equal(RepoState.None, w.Snap!.State); Assert.Equal("Pull ↓1", w.PullButton.Content);
         w.Close();
+    });
+
+    [Fact]
+    public Task Group_projects() => OnUi(async () =>
+    {
+        using var r = new TempRepo(); var s = Settings.InMemory();
+        foreach (var n in new[] { "a", "b", "c" }) { var p = Path.Combine(r.Root, "code", n); r.Run("init", "-q", "-b", "main", p); s.Add(p); }
+        var d = new Driver(r, s); var w = d.W; var list = w.RepoList; await d.Settle();
+        RepoItem R(string name) => list.Items.Cast<RepoItem>().Single(x => x.Name == name);
+        string View() => string.Join(" | ", ((System.Windows.Data.ListCollectionView)list.ItemsSource).Groups!.Cast<System.Windows.Data.CollectionViewGroup>().Select(g => $"{g.Name}={string.Concat(g.Items.Cast<RepoItem>().Select(x => x.Name))}"));
+        void Pick(params string[] names) { foreach (var n in names) if (!list.SelectedItems.Contains(R(n))) list.SelectedItems.Add(R(n)); foreach (var x in list.SelectedItems.Cast<RepoItem>().Where(x => !names.Contains(x.Name)).ToList()) list.SelectedItems.Remove(x); }
+        string Picked() => string.Concat(list.Items.Cast<RepoItem>().Where(list.SelectedItems.Contains).Select(x => x.Name));
+        List<object> Popup(DependencyObject? at = null)
+        {
+            if (at is UIElement u) u.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Right) { RoutedEvent = Mouse.PreviewMouseDownEvent });
+            list.ContextMenu.RaiseEvent(new(ContextMenu.OpenedEvent)); return list.ContextMenu.Items.Cast<object>().ToList();
+        }
+        static IEnumerable<object> Sub(IEnumerable<object> items, string text) => items.OfType<MenuItem>().Single(m => ((TextBlock)m.Header).Text.Contains(text)).Items.Cast<object>();
+        ListBoxItem Row(string name) { list.UpdateLayout(); return Find<ListBoxItem>(list).Single(x => x.DataContext == R(name)); }
+        System.Windows.Controls.Primitives.ToggleButton Head(string g) { list.UpdateLayout(); return Find<System.Windows.Controls.Primitives.ToggleButton>(RepoGroups.Section(list, g)!).First(); }
+
+        // 空的分組：建立後看得到，搜尋時不顯示，名稱不能重複
+        d.Answer = f => f["name"] = " 客戶甲 "; await d.Click(w.NewGroupButton);
+        Assert.Equal("code=abc | 客戶甲=", View()); Assert.True(Head("客戶甲").IsVisible); Assert.Contains("已建立分組", w.StatusText.Text);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => d.Click(w.NewGroupButton)); Assert.Equal("code=abc | 客戶甲=", View());
+        w.RepoFilter.Text = Path.DirectorySeparatorChar + "b"; Assert.Equal("code=b", View()); w.RepoFilter.Text = "";
+
+        // 一次選多個移入：不會切換專案，移完還是選著
+        list.SelectedItem = R("c"); await d.Settle(); Assert.Equal("c - Git Desk", w.Title);
+        Pick("a", "b"); Assert.Equal("c - Git Desk", w.Title); await d.Settle(); Shot((FrameworkElement)w.Content, "groups");
+        await d.Menu(Sub(Popup(), "把 2 個專案移到分組"), "客戶甲"); Assert.Equal("code=c | 客戶甲=ab", View()); Assert.Equal("ab", Picked()); Assert.Equal("c - Git Desk", w.Title);
+        d.Answer = f => f["name"] = "新的"; await d.Menu(Sub(Popup(), "移到分組"), "新分組"); Assert.Equal("code=c | 客戶甲= | 新的=ab", View());
+
+        // 分組的選單
+        d.Answer = f => f["name"] = "客戶乙"; await d.Menu(Popup(Head("新的")), "重新命名"); Assert.Equal("code=c | 客戶乙=ab | 客戶甲=", View());
+        d.Answer = _ => { }; await d.Menu(Popup(Head("客戶甲")), "刪除分組"); Assert.Equal("code=c | 客戶乙=ab", View()); d.Forms.Clear();
+        await d.Menu(Popup(Head("客戶乙")), "刪除分組"); Assert.Equal(["刪除分組"], d.Forms); Assert.Equal("code=c | 未分組=ab", View());
+        Assert.False(Popup(Head("未分組")).OfType<MenuItem>().Single(m => ((TextBlock)m.Header).Text.StartsWith("刪除")).IsEnabled);
+        Assert.Contains(Popup(list).OfType<MenuItem>(), m => ((TextBlock)m.Header).Text == "新分組…");
+
+        // 拖曳：提示和結果一致，整批一起移
+        string Drag(object data, FrameworkElement to, double at = .5)
+        {
+            DragEventArgs Raise(RoutedEvent ev) { var x = (DragEventArgs)typeof(DragEventArgs).GetConstructors(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Single()
+                .Invoke([data is string g ? new DataObject("GitDesk.RepoGroup", g) : new DataObject(typeof(RepoItem[]), data), DragDropKeyStates.LeftMouseButton, DragDropEffects.Move, to, new Point(5, to.ActualHeight * at)]); x.RoutedEvent = ev; to.RaiseEvent(x); return x; }
+            var e = Raise(DragDrop.DragOverEvent); var text = w.StatusText.Text; Assert.Equal(e.Effects == DragDropEffects.Move, text.StartsWith("放開"));
+            if (Environment.GetEnvironmentVariable("GITDESK_SHOTS") is not null) { list.UpdateLayout(); Shot((FrameworkElement)w.Content, "groups-drag-" + d.Forms.Count); d.Forms.Add(""); }
+            Raise(DragDrop.DropEvent); return text;
+        }
+        RepoItem[] Items(string names) => names.Select(c => R(c.ToString())).ToArray();
+        s.AddGroup("客戶甲"); w.RepoFilter.Text = "x"; w.RepoFilter.Text = ""; await d.Settle();
+        Assert.Equal("放開：把 2 個專案 移到分組「客戶甲」", Drag(Items("ab"), Head("客戶甲"))); Assert.Equal("code=c | 客戶甲=ab", View());
+        Assert.Equal("拖到其他專案或分組上放開", Drag(Items("ab"), Head("客戶甲"))); Assert.Equal("拖到其他專案或分組上放開", Drag(Items("ab"), Row("a"))); Assert.Equal("code=c | 客戶甲=ab", View());
+        Assert.Equal("放開：把 a 移到 b 下方", Drag(Items("a"), Row("b"), .9)); Assert.Equal("code=c | 客戶甲=ba", View());
+        Assert.Equal("放開：把 c 移到分組「客戶甲」的 a 上方", Drag(Items("c"), Row("a"), .1)); Assert.Equal("客戶甲=bca", View());
+        await d.Menu(Popup(Head("客戶甲")), "依名稱排序"); Assert.Equal("客戶甲=abc", View());
+        s.AddGroup("客戶乙"); w.RepoFilter.Text = "x"; w.RepoFilter.Text = ""; Assert.Equal("客戶乙= | 客戶甲=abc", View());
+        Assert.Equal("放開：把分組「客戶甲」移到「客戶乙」上方", Drag("客戶甲", Head("客戶乙"), .1)); Assert.Equal("客戶甲=abc | 客戶乙=", View());
+
+        // 按下時先不切換專案，放開才開；點已經選起來的其中一個，放開後只剩它
+        void Mouse_(string name, RoutedEvent ev, bool handled) { var e = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = ev }; Row(name).RaiseEvent(e); Assert.Equal(handled, e.Handled); }
+        list.SelectedItem = R("c"); await d.Settle(); Assert.Equal("c - Git Desk", w.Title);
+        Mouse_("a", Mouse.PreviewMouseDownEvent, false); list.SelectedItem = R("a"); Assert.Equal("c - Git Desk", w.Title);
+        Mouse_("a", Mouse.PreviewMouseUpEvent, false); await d.Settle(); Assert.Equal("a - Git Desk", w.Title);
+        Pick("a", "b", "c"); Mouse_("b", Mouse.PreviewMouseDownEvent, true); Assert.Equal("abc", Picked());
+        Mouse_("b", Mouse.PreviewMouseUpEvent, false); await d.Settle(); Assert.Equal("b", Picked()); Assert.Equal("b - Git Desk", w.Title);
+
+        async Task Press(Button b) { Assert.True(b.IsEnabled); ((System.Windows.Automation.Provider.IInvokeProvider)new System.Windows.Automation.Peers.ButtonAutomationPeer(b)).Invoke(); await d.Settle(); }
+        // 全部收起、展開；收起來的分組調整後還是收著，也能直接放進去
+        await Press(w.CollapseAllGroups); list.UpdateLayout(); Assert.DoesNotContain(Find<ListBoxItem>(list), x => x.IsVisible);
+        Drag(Items("a"), Head("客戶乙")); Assert.Equal("客戶甲=bc | 客戶乙=a", View()); list.UpdateLayout(); Assert.DoesNotContain(Find<ListBoxItem>(list), x => x.IsVisible);
+        await d.Settle(); w.RepoFilter.Text = "x"; w.RepoFilter.Text = ""; await d.Settle(); list.UpdateLayout(); Assert.DoesNotContain(Find<ListBoxItem>(list), x => x.IsVisible);
+        Head("客戶乙").IsChecked = true; w.RepoFilter.Text = "x"; w.RepoFilter.Text = ""; await d.Settle(); list.UpdateLayout(); Assert.Equal(["a"], Find<ListBoxItem>(list).Where(x => x.IsVisible).Select(x => ((RepoItem)x.DataContext).Name));
+        await Press(w.ExpandAllGroups); Assert.True(Row("a").IsVisible); Assert.True(Row("b").IsVisible);
+
+        // 從清單移除很多個要先確認；檔案還在，自己建的分組也還在
+        Pick("a", "b"); d.Forms.Clear(); Form.Auto = f => { d.Forms.Add(f.Title); return false; };
+        await d.Menu(Popup(), "從清單移除 2 個專案"); Assert.Equal(["從清單移除"], d.Forms); Assert.Equal(3, s.Repos.Count);
+        Form.Auto = f => true; await d.Menu(Popup(), "從清單移除 2 個專案"); Assert.Equal("客戶甲=c | 客戶乙=", View()); Assert.True(Directory.Exists(Path.Combine(r.Root, "code", "a", ".git")));
+        w.Close();
+    });
+
+    [Fact]
+    public Task Many_projects() => OnUi(async () =>
+    {
+        using var r = new TempRepo(); var s = Settings.InMemory();
+        for (int i = 0; i < 48; i++) { var p = Path.Combine(r.Root, "g" + i % 4, "專案" + i.ToString("00")); Directory.CreateDirectory(Path.Combine(p, ".git")); s.Add(p); }
+        var d = new Driver(r, s); var w = d.W; var list = w.RepoList; await d.Settle(); list.UpdateLayout();
+        var sv = Find<ScrollViewer>(list).First();
+        IEnumerable<string> Heads() => Find<GroupItem>(list).Where(g => g.IsVisible && g.TranslatePoint(new(), list) is var at && at.Y > -10 && at.Y < list.ActualHeight - 20).Select(g => (string)((System.Windows.Data.CollectionViewGroup)g.DataContext).Name).ToList();
+        int Rows() => Find<ListBoxItem>(list).Count(x => x.IsVisible && x.TranslatePoint(new(), list) is var at && at.Y > -x.ActualHeight && at.Y < list.ActualHeight);
+        async Task Press(Button b) { ((System.Windows.Automation.Provider.IInvokeProvider)new System.Windows.Automation.Peers.ButtonAutomationPeer(b)).Invoke(); await d.Settle(); list.UpdateLayout(); }
+
+        // 只建立看得到的列，專案很多時才不會每次都重畫整份
+        Assert.InRange(Find<ListBoxItem>(list).Count(), 5, 24);
+        // 移動專案後停在原來的位置
+        sv.ScrollToVerticalOffset(900); await d.Settle(); list.UpdateLayout(); var before = sv.VerticalOffset; Assert.InRange(before, 850, 950);
+        await d.Menu(w.RepoMenu([list.Items.Cast<RepoItem>().First()]).OfType<MenuItem>().First(m => m.Items.Count > 0).Items.Cast<object>(), "g1"); list.UpdateLayout(); Assert.InRange(sv.VerticalOffset, before - 60, before + 60);
+
+        // 新分組捲到看得見
+        d.Answer = f => f["name"] = "zz 最後面"; sv.ScrollToTop(); await d.Settle(); await d.Click(w.NewGroupButton); list.UpdateLayout(); Assert.Contains("zz 最後面", Heads());
+        d.Answer = f => f["name"] = "aa 最前面"; await d.Click(w.NewGroupButton); list.UpdateLayout(); Assert.Contains("aa 最前面", Heads());
+
+        // 全部收起、展開時，捲過去還沒看到的分組也一樣
+        sv.ScrollToTop(); await d.Settle(); await Press(w.CollapseAllGroups); Assert.Equal(["aa 最前面", "g0", "g1", "g2", "g3", "zz 最後面"], Heads()); Assert.Equal(0, Rows());
+        await Press(w.ExpandAllGroups); sv.ScrollToEnd(); await d.Settle(); list.UpdateLayout(); Assert.True(Rows() > 5); Assert.Contains("zz 最後面", Heads());
+        await Press(w.CollapseAllGroups); sv.ScrollToTop(); await d.Settle(); list.UpdateLayout(); Assert.Equal(0, Rows()); Assert.Equal(6, Heads().Count());
+        Assert.Equal(48, s.Repos.Count); w.Close();
     });
 
     [Fact]

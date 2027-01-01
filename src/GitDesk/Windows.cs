@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -15,14 +14,19 @@ public static class RepoGroups
     public static readonly RoutedCommand ExpandAllCommand = new(nameof(ExpandAllCommand), typeof(RepoGroups));
     public static readonly RoutedCommand CollapseAllCommand = new(nameof(CollapseAllCommand), typeof(RepoGroups));
 
-    sealed class State
-    {
-        public bool DefaultExpanded = true;
-        public readonly Dictionary<string, bool> Overrides = [];
-    }
+    // 照分組名稱記，不跟著畫面元件：清單重建時元件會整批換掉
+    static bool _expanded = true;
+    static readonly Dictionary<string, bool> Toggled = [];
+    static string? KeyOf(Expander exp) => (exp.DataContext as CollectionViewGroup)?.Name as string;
+    static bool StateOf(string group) => Toggled.GetValueOrDefault(group, _expanded);
 
-    static readonly ConditionalWeakTable<ListBox, State> States = new();
-    static State StateOf(ListBox list) => States.GetOrCreateValue(list);
+    /// <summary>分組名稱換成是否展開；排版前就要知道，收起來的分組才不會先閃一下。</summary>
+    public static readonly IValueConverter Expanded = new StateConverter();
+    sealed class StateConverter : IValueConverter
+    {
+        public object Convert(object? v, Type t, object? p, System.Globalization.CultureInfo c) => v is not string group || StateOf(group);
+        public object ConvertBack(object? v, Type t, object? p, System.Globalization.CultureInfo c) => throw new NotSupportedException();
+    }
 
     public static readonly DependencyProperty EnableProperty = DependencyProperty.RegisterAttached(
         "Enable", typeof(bool), typeof(RepoGroups), new PropertyMetadata(false, OnEnableChanged));
@@ -50,42 +54,25 @@ public static class RepoGroups
     static void OnTrackChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is not Expander exp || e.NewValue is not true) return;
-        void Apply()
-        {
-            if (FindAncestor<ListBox>(exp) is not { } list) return;
-            var st = StateOf(list);
-            var key = (exp.DataContext as CollectionViewGroup)?.Name?.ToString();
-            exp.IsExpanded = key is not null && st.Overrides.TryGetValue(key, out var saved) ? saved : st.DefaultExpanded;
-        }
-        void Remember()
-        {
-            if (FindAncestor<ListBox>(exp) is not { } list) return;
-            if ((exp.DataContext as CollectionViewGroup)?.Name?.ToString() is { } key)
-                StateOf(list).Overrides[key] = exp.IsExpanded;
-        }
-        exp.Loaded += (_, _) => Apply();
-        exp.DataContextChanged += (_, _) => Apply();
+        bool ready = false; // 載入完成前的變動是清單重建造成的，不是使用者按的，不要記
+        void Apply() { if (KeyOf(exp) is { } key) exp.IsExpanded = StateOf(key); }
+        void Remember() { if (ready && KeyOf(exp) is { } key) Toggled[key] = exp.IsExpanded; }
+        exp.DataContextChanged += (_, _) => Apply(); // 捲動時元件會換給別的分組用
+        exp.Loaded += (_, _) => ready = true;
         exp.Expanded += (_, _) => Remember();
         exp.Collapsed += (_, _) => Remember();
     }
 
     static void SetAll(ListBox list, bool expanded)
     {
-        var st = StateOf(list);
-        st.DefaultExpanded = expanded;
-        st.Overrides.Clear();
+        _expanded = expanded;
+        Toggled.Clear();
         foreach (var exp in FindDescendants<Expander>(list)) exp.IsExpanded = expanded;
     }
 
-    static T? FindAncestor<T>(DependencyObject d) where T : DependencyObject
-    {
-        while (d is not null)
-        {
-            d = VisualTreeHelper.GetParent(d);
-            if (d is T t) return t;
-        }
-        return null;
-    }
+    /// <summary>分組在畫面上的區塊。</summary>
+    internal static GroupItem? Section(ListBox list, string group) =>
+        FindDescendants<GroupItem>(list).FirstOrDefault(x => (x.DataContext as CollectionViewGroup)?.Name as string == group);
 
     static IEnumerable<T> FindDescendants<T>(DependencyObject d) where T : DependencyObject
     {
