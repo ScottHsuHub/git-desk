@@ -58,6 +58,10 @@ public partial class MainWindow : Window
     {
         _settings = settings;
         InitializeComponent();
+        // 螢幕放不下預設大小時（例如 1080p 縮放 125%），置中會把標題列推到畫面外
+        var area = SystemParameters.WorkArea;
+        (MinWidth, MinHeight) = (Math.Min(MinWidth, area.Width), Math.Min(MinHeight, area.Height));
+        (Width, Height) = (Math.Min(Width, area.Width), Math.Min(Height, area.Height));
         WorkDiff.Apply = HistoryDiff.Apply = (title, args, patch) => Do(title, [args], patch);
         TabStrip.ItemsSource = _tabs;
         PreviewKeyDown += Window_KeyDown;

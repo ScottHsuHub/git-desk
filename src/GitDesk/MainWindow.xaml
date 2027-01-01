@@ -20,15 +20,17 @@
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
           <Button Style="{StaticResource CaptionButton}" Content="&#xE921;" Command="{x:Static SystemCommands.MinimizeWindowCommand}" ToolTip="最小化" AutomationProperties.Name="最小化"/>
-          <Button Command="{x:Static local:TitleBar.ToggleMaximizeCommand}" AutomationProperties.Name="最大化">
+          <Button Command="{x:Static local:TitleBar.ToggleMaximizeCommand}">
             <Button.Style>
               <Style TargetType="Button" BasedOn="{StaticResource CaptionButton}">
                 <Setter Property="Content" Value="&#xE922;"/>
                 <Setter Property="ToolTip" Value="最大化"/>
+                <Setter Property="AutomationProperties.Name" Value="最大化"/>
                 <Style.Triggers>
                   <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
                     <Setter Property="Content" Value="&#xE923;"/>
                     <Setter Property="ToolTip" Value="還原"/>
+                    <Setter Property="AutomationProperties.Name" Value="還原"/>
                   </DataTrigger>
                 </Style.Triggers>
               </Style>

@@ -277,6 +277,7 @@ public sealed class UiTests
         r.Write("a", "1\n"); r.Commit("one"); r.Run("push", "-u", "origin", "main"); r.Write("a", "2\n"); r.Commit("two");
         r.Write("a", "3\n"); r.Run("stash", "push", "-m", "a very long stash description that is wider than the whole branch panel");
         var d = new Driver(r); var w = d.W;
+        Assert.InRange(w.ActualHeight, 1, SystemParameters.WorkArea.Height); Assert.InRange(w.ActualWidth, 1, SystemParameters.WorkArea.Width); // 超過的話標題列會在畫面外
         w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle();
         var badge = Find<TextBlock>(w.RefTree).Single(t => t.Text == "↑1"); // 有長名稱時，數量也不能被推到畫面外
         Assert.InRange(badge.TransformToAncestor(w.RefTree).Transform(new(badge.ActualWidth, 0)).X, 1, w.RefTree.ActualWidth);
