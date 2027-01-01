@@ -22,6 +22,10 @@ public sealed class RepoItem(RepoEntry entry) : INotifyPropertyChanged
     public bool Preview { get => _preview; set { _preview = value; PropertyChanged?.Invoke(this, new(nameof(TabStyle))); } }
     public FontStyle TabStyle => _preview ? FontStyles.Italic : FontStyles.Normal;
     public string Draft { get; set; } = "";
+    /// <summary>這個專案正在開著的 Claude、Codex session。</summary>
+    public int Agents { get; private set; }
+    public AgentState AgentState { get; private set; }
+    public string AgentTip { get; private set; } = "";
     /// <summary>上次看到的內容，切回分頁時先顯示它。</summary>
     public (Snapshot Snap, List<CommitRow> Log, LogQuery Query)? Cache { get; set; }
     /// <summary>可以復原的操作，最新的在最上面。</summary>
@@ -39,7 +43,14 @@ public sealed class RepoItem(RepoEntry entry) : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new(null));
     }
     public void Fail(string msg) { Branch = "無法讀取"; Badge = ""; Tip = $"{Path}\n{msg}"; PropertyChanged?.Invoke(this, new(null)); }
-    public override string ToString() => $"{Name} {Branch} {Badge}";
+    public void SetAgents(List<AgentSession> open)
+    {
+        var tip = string.Join("\n", open.Select(s => $"{s.Tool} {new SessionRow(s).StateText}：{s.Title}"));
+        if (tip == AgentTip) return;
+        (Agents, AgentState, AgentTip) = (open.Count, open.Count == 0 ? AgentState.Closed : open.Max(s => s.State), tip);
+        PropertyChanged?.Invoke(this, new(null));
+    }
+    public override string ToString() => $"{Name} {Branch} {Badge}" + (Agents > 0 ? $" {Agents} 個 session" : "");
 }
 
 public partial class MainWindow : Window
@@ -71,7 +82,7 @@ public partial class MainWindow : Window
         CommitDetail.Open = url => Fire(() => OpenWeb(url));
         TabStrip.ItemsSource = _tabs;
         PreviewKeyDown += Window_KeyDown;
-        Loaded += (_, _) => { _repos = _settings.Repos.Select(e => new RepoItem(e)).ToList(); RestoreTabs(); ShowRepos(); };
+        Loaded += (_, _) => { _repos = _settings.Repos.Select(e => new RepoItem(e)).ToList(); RestoreTabs(); ShowRepos(); StartSessions(); };
         Activated += (_, _) => CheckForChanges();
         Closing += (_, e) =>
         {
@@ -105,6 +116,7 @@ public partial class MainWindow : Window
         else if (!ctrl || _repo is null) return;
         else if (e.Key == Key.D1) WorkMode.IsChecked = true;
         else if (e.Key == Key.D2) HistoryMode.IsChecked = true;
+        else if (e.Key == Key.D3) SessionMode.IsChecked = true;
         else if (e.Key == Key.F) { HistoryMode.IsChecked = true; SearchBox.Focus(); SearchBox.SelectAll(); }
         else if (e.Key == Key.W) CloseTab(_repo);
         else if (e.Key == Key.Z && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase { IsReadOnly: false }) Fire(UndoAsync); // 打字時的 Ctrl+Z 是復原文字
@@ -325,6 +337,7 @@ public partial class MainWindow : Window
         _snap = snap;
         repo.Set(snap.Status);
         ShowHeader(snap);
+        ShowSessions();
         ShowFilterBar();
         ShowRefs();
         ShowWork();
@@ -365,11 +378,13 @@ public partial class MainWindow : Window
 
     void Mode_Checked(object s, RoutedEventArgs e)
     {
-        if (WorkView is null) return; // 還在建立畫面
-        bool work = WorkMode.IsChecked == true;
-        WorkView.Visibility = work ? Visibility.Visible : Visibility.Collapsed;
-        HistoryView.Visibility = HistoryTools.Visibility = work ? Visibility.Collapsed : Visibility.Visible;
+        if (SessionView is null) return; // 還在建立畫面
+        static Visibility On(bool? b) => b == true ? Visibility.Visible : Visibility.Collapsed;
+        WorkView.Visibility = On(WorkMode.IsChecked);
+        HistoryView.Visibility = HistoryTools.Visibility = On(HistoryMode.IsChecked);
+        SessionView.Visibility = SessionTools.Visibility = On(SessionMode.IsChecked);
         ShowFilterBar();
+        if (SessionMode.IsChecked == true) Fire(async () => { ShowSessions(); await ShowSessionAsync(); });
     }
 
     // ---- 執行 git 操作 ----

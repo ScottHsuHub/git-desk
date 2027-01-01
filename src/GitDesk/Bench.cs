@@ -77,6 +77,30 @@ static class Bench
             Shot("history.png");
             await Step("工作區", () => w.WorkMode.IsChecked = true);
             Shot("work.png");
+            await w.ScanSessionsAsync();
+            // 不截圖，對話內容不留檔
+            async Task Sessions(string name, Func<Task> act)
+            {
+                await Task.Delay(150);
+                Interlocked.Exchange(ref _stall, 0);
+                var sw = Stopwatch.StartNew();
+                await act();
+                var ms = sw.ElapsedMilliseconds;
+                await Task.Delay(50);
+                log.AppendLine($"{name}\t{ms} ms\t停頓 {Interlocked.Read(ref _stall)} ms\tsession {w.SessionList.Items.Count:N0}");
+            }
+            async Task Shown(string id)
+            {
+                for (int i = 0; i < 300 && !w.ShownSession.StartsWith(id, StringComparison.Ordinal); i++) await Task.Delay(5);
+                await w.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            }
+            w.SessionScope.SelectedIndex = 1;
+            await Sessions("打開 Session", async () => { w.SessionMode.IsChecked = true; await Shown(((SessionRow)w.SessionList.SelectedItem).S.Id); });
+            for (int k = 1; k <= 4 && k < w.SessionList.Items.Count; k++)
+                await Sessions("換看別的 session", async () => { w.SessionList.SelectedIndex = k; await Shown(((SessionRow)w.SessionList.SelectedItem).S.Id); });
+            w.HistoryMode.IsChecked = true;
+            await Sessions("再打開 Session", async () => { w.SessionMode.IsChecked = true; await Shown(w.ShownSession); });
+            await Sessions("Session 更新一次", w.ScanSessionsAsync);
             stop.Cancel();
         }
         catch (Exception e) { log.AppendLine("失敗：" + e); }

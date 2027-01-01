@@ -29,13 +29,14 @@ dotnet run --project src\GitDesk -c Release
 | 只看或隱藏分支 | 在分支樹對分支、資料夾、遠端或標籤按右鍵，分支圖可以只看那幾條，或把它們藏起來；每個專案各自記住 |
 | 復原 | 退回上一步：commit、切換、合併、Pull、rebase、重設、cherry-pick、revert、建立／刪除／改名本機分支。可以連續退，關掉程式就清空 |
 | 衝突預先檢查 | 合併、rebase、Pull 之前先試算，列出可能衝突的檔案，不動工作目錄 |
+| Claude、Codex session | 專案清單會標出有幾個 session 開著（藍色是執行中、黃色是等你回覆）。「Session」頁列出這個專案的 session，顯示步驟、正在做什麼和最近的對話；右鍵可以複製接續指令 |
 | commit 右鍵 | 建分支、標籤、切換、合併、rebase、整理 commit（互動式 rebase）、重設、cherry-pick、revert、匯出 patch／zip、網頁開啟 |
 | issue 連結 | commit 訊息裡的 `#12`、`feature/#12`、`群組/專案!45`、網址可以點，右鍵選單也有。網址依遠端位置推出來，GitHub 和 GitLab 的格式不同 |
 | 工作區 | 暫存／取消／捨棄整個檔案或選取的行（選 `@@` 列等於整段）、commit、amend、完成後 Push |
 | 檔案右鍵 | 檔案歷史、blame、外部比較、還原成某版本、另存、.gitignore、停止追蹤、解衝突選一邊 |
 | 更多 | Reflog、套用 patch、worktree、建立 MR、姓名與 Email 設定、gc |
 
-快捷鍵：Ctrl+P 搜尋專案、分支或操作、Ctrl+Z 復原上一步、F5 重新整理、Ctrl+1 工作區、Ctrl+2 歷史、Ctrl+F 搜尋、Ctrl+Enter commit、Ctrl+W 關分頁。
+快捷鍵：Ctrl+P 搜尋專案、分支或操作、Ctrl+Z 復原上一步、F5 重新整理、Ctrl+1 工作區、Ctrl+2 歷史、Ctrl+3 Session、Ctrl+F 搜尋、Ctrl+Enter commit、Ctrl+W 關分頁。
 
 每個執行過的指令和 git 的回應都在右下角「操作紀錄」，網址裡的帳密會遮掉。
 
@@ -49,11 +50,12 @@ dotnet run --project src\GitDesk -c Release
 | `History.cs` | commit、分支狀態、blame，以及分支圖排線 `GraphBuilder` |
 | `DiffReader.cs`、`Patch.cs` | 分段讀 diff；部分暫存的 patch，全程處理原始位元組 |
 | `Links.cs` | 找出訊息裡的 issue、MR 編號與網址 |
+| `Agents.cs`、`Sqlite.cs` | 讀 Claude Code 和 Codex 的 session 紀錄（只讀） |
 | `Undo.cs` | 比較操作前後的分支位置，算出怎麼退回去 |
 | `Palette.cs` | Ctrl+P 搜尋框 |
 | `Ops.cs` | 多步驟或要特別小心的寫入操作、錯誤訊息的白話說明 |
 | `Updater.cs` | 查 GitHub Release、下載並核對、啟動安裝檔；畫面在 `MainWindow.Update.cs` |
-| `MainWindow.*.cs` | `History` 歷史與分支樹、`Work` 工作區、`Actions` 選單與對話框、`Filter` 只看或隱藏分支、`Undo` 復原、`Drag` 拖曳合併 |
+| `MainWindow.*.cs` | `History` 歷史與分支樹、`Work` 工作區、`Actions` 選單與對話框、`Filter` 只看或隱藏分支、`Undo` 復原、`Drag` 拖曳合併、`Sessions` session 清單和進度 |
 
 開發時要注意：
 
@@ -88,6 +90,9 @@ src\GitDesk\bin\Release\net10.0-windows\GitDesk.exe --bench <repo> <commit> <輸
 - 拖曳合併只在左側的分支樹，不能拖分支圖上的標籤。
 - rebase 的衝突檢查是用合併試算的，實際衝突的檔案可能不同。
 - 隱藏的分支如果有標籤指著，commit 還是會出現，要連標籤一起隱藏。
+- session 只讀 `%USERPROFILE%\.claude` 和 `.codex` 裡的紀錄（或 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`），不啟動 Claude 或 Codex，內容也不會傳出去。每 5 秒更新一次，縮到工作列時暫停。
+- 這些是它們的內部格式，改版後可能讀不到；讀不到時會在 Session 頁說明，其他功能不受影響。
+- 從上層資料夾開的 session，要在專案裡執行過指令或改過檔案，才會算在那個專案；其他的到「所有資料夾」看。在 Claude 桌面版封存的 session 仍會列出。Codex 沒有「已開啟」的狀態，也沒有步驟清單。
 - 像 `TKT#12` 這種前面緊接英數字的編號，只有前面是清單裡的專案名稱才會變成連結，避免把其他系統的單號連錯。
 - 含合併 commit 的範圍不能用「整理 commit」。
 - 改名的檔案、未追蹤的檔案只能整個暫存，不能只暫存幾行。

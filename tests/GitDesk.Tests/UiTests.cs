@@ -531,4 +531,52 @@ public sealed class UiTests
         await d.Tool("Pull"); Assert.Equal(["Pull", "Pull 可能會有衝突"], d.Forms); Assert.Equal(before, r.Run("rev-parse", "HEAD")); Assert.Equal(RepoState.None, w.Snap!.State); Assert.Equal("Pull ↓1", w.PullButton.Content);
         w.Close();
     });
+
+    [Fact]
+    public Task Sessions_view() => OnUi(async () =>
+    {
+        using var r = new TempRepo(true); using var f = new FakeAgents(); AgentScanner.Default = f.Scanner;
+        r.Write("a", "1\n"); r.Commit("one"); string other = f.Folder("other"), old = DateTime.UtcNow.AddDays(-40).ToString("o"), now = DateTime.UtcNow.AddMinutes(-3).ToString("o");
+        object Plan(object input) => FakeAgents.Tool("mcp__ccd_turn__update_plan", input);
+        f.Talk(r.Dir, "work", FakeAgents.User(r.Dir, "幫我加上登入功能", at: now), new { type = "custom-title", customTitle = "登入功能" },
+            FakeAgents.Claude_(r.Dir, FakeAgents.Text("我先看現有的登入流程，再加上測試。"), Plan(new { items = new[] { new { content = "看現有流程", status = "completed" }, new { content = "寫登入頁", status = "in_progress" }, new { content = "跑測試", status = "pending" } } }), FakeAgents.Tool("Edit", new { file_path = "src/Login.cs" })));
+        f.Talk(r.Dir, "old", FakeAgents.User(r.Dir, "很久以前", at: old)); f.Talk(r.Dir, "done", FakeAgents.User(r.Dir, "修正字型", at: now), new { type = "last-prompt", lastPrompt = "修正字型" }); f.Talk(other, "else", FakeAgents.User(other, "別的資料夾", at: now));
+        f.Live("work", r.Dir, "busy"); f.Live("else", other, "waiting");
+        var d = new Driver(r); var w = d.W; var item = w.RepoList.Items.Cast<RepoItem>().Single();
+        w.OpenRepo(item, true); await d.Settle(); await w.ScanSessionsAsync();
+        string[] Ids() => w.SessionList.Items.Cast<SessionRow>().Select(x => x.S.Id).ToArray();
+        string[] Steps() => w.SessionSteps.Items.Cast<StepRow>().Select(x => (x.Done ? "+" : x.Now ? ">" : "-") + x.Text).ToArray();
+
+        // 專案清單的標記和頁籤的數量，不用打開 Session 頁就看得到
+        Assert.Equal((1, AgentState.Working), (item.Agents, item.AgentState)); Assert.Equal("Claude 執行中：登入功能", item.AgentTip); Assert.Equal("Session (1)", w.SessionMode.Content);
+        w.SessionMode.IsChecked = true; await d.Settle();
+        Assert.Equal((Visibility.Visible, Visibility.Collapsed, Visibility.Collapsed), (w.SessionView.Visibility, w.HistoryView.Visibility, w.WorkView.Visibility));
+        Assert.Equal(["work", "done"], Ids()); Assert.Equal("登入功能", w.SessionTitle.Text); Assert.Contains("執行中，已經 3 分鐘", w.SessionState.Text);
+        Assert.Equal(["+看現有流程", ">寫登入頁", "-跑測試"], Steps()); Assert.Equal("步驟 1 / 3", w.StepsHeader.Text); Assert.Equal("正在做：Edit：src/Login.cs", w.SessionDoing.Text);
+        Assert.Equal(["你", "Claude"], w.SessionTalk.Items.Cast<TurnRow>().Select(t => t.Who)); Assert.Equal("其他資料夾有 1 個開著的 session", w.SessionHint.Text);
+        Shot((FrameworkElement)w.Content, "sessions");
+
+        // 有新進度時更新內容，不換掉選取的列
+        var row = w.SessionList.SelectedItem; f.Talk(r.Dir, "work", FakeAgents.Claude_(r.Dir, Plan(new { advance = true }))); await w.ScanSessionsAsync();
+        Assert.Same(row, w.SessionList.SelectedItem); Assert.Equal(["+看現有流程", "+寫登入頁", ">跑測試"], Steps());
+        // 選別的 session：沒有步驟就不顯示那一塊
+        w.SessionList.SelectedIndex = 1; await d.Settle(); Assert.Equal("修正字型", w.SessionTitle.Text); Assert.Equal((Visibility.Collapsed, Visibility.Collapsed), (w.StepsPanel.Visibility, w.SessionDoing.Visibility)); Assert.Contains("沒有開啟", w.SessionState.Text);
+        MenuItem Resume(int i) => w.SessionItems(((SessionRow)w.SessionList.Items[i]).S).OfType<MenuItem>().First();
+        Assert.False(Resume(0).IsEnabled); Assert.True(Resume(1).IsEnabled); // 開著的不能再開一份
+
+        w.SessionOld.IsChecked = true; w.SessionOld.RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); await d.Settle(); Assert.Equal(["work", "done", "old"], Ids()); Assert.Equal("修正字型", w.SessionTitle.Text);
+        await d.Click(w.SessionAll); Assert.Equal(["work", "else", "done", "old"], Ids()); Assert.Equal(Visibility.Collapsed, w.SessionHintBar.Visibility); Shot((FrameworkElement)w.Content, "sessions-all");
+        // 對話很長時停在最新一段；往上看舊的時候，更新不會把畫面拉走
+        f.Talk(r.Dir, "work", Enumerable.Range(1, 30).SelectMany(i => new[] { FakeAgents.User(r.Dir, $"問題 {i}"), FakeAgents.Claude_(r.Dir, FakeAgents.Text(string.Concat(Enumerable.Repeat("這一段回覆比較長。", 1 + i * 7 % 40)))) }).ToArray());
+        await w.ScanSessionsAsync(); w.SessionList.SelectedIndex = 0; await d.Settle(); await Task.Delay(200); await d.Settle();
+        var scroll = w.TalkScroll!; Assert.Equal(20, w.SessionTalk.Items.Count); Assert.True(scroll.ScrollableHeight > 100); Assert.InRange(scroll.VerticalOffset, scroll.ScrollableHeight - 1, scroll.ScrollableHeight + 1); Shot((FrameworkElement)w.Content, "sessions-long");
+        scroll.ScrollToVerticalOffset(0); await d.Settle(); f.Talk(r.Dir, "work", FakeAgents.Claude_(r.Dir, FakeAgents.Text("最新一句"))); await w.ScanSessionsAsync(); await d.Settle();
+        Assert.Contains("最新一句", w.SessionTalk.Items.Cast<TurnRow>().Last().Text); Assert.InRange(scroll.VerticalOffset, 0, 1);
+        // 結束之後標記消失
+        foreach (var x in Directory.GetFiles(Path.Combine(f.Claude, "sessions"))) File.Delete(x);
+        await w.ScanSessionsAsync(); Assert.Equal((0, AgentState.Closed), (item.Agents, item.AgentState)); Assert.Equal("Session", w.SessionMode.Content);
+        // 完全沒有紀錄
+        AgentScanner.Default = new(f.Folder("none"), f.Folder("none")); await w.ScanSessionsAsync(); Assert.Empty(Ids()); Assert.Equal("沒有找到 Claude 或 Codex 的 session", w.SessionHint.Text); Assert.Equal(Visibility.Collapsed, w.SessionDetail.Visibility);
+        w.HistoryMode.IsChecked = true; Assert.Equal((Visibility.Collapsed, Visibility.Visible), (w.SessionView.Visibility, w.HistoryView.Visibility)); w.Close();
+    });
 }

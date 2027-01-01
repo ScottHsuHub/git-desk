@@ -129,7 +129,24 @@
                   </Style>
                 </TextBlock.Style>
               </TextBlock>
-              <Border DockPanel.Dock="Right" Background="{StaticResource BadgeBg}" CornerRadius="9" Padding="7,1.5" Margin="8,0,0,0" VerticalAlignment="Center">
+              <Border DockPanel.Dock="Right" CornerRadius="9" Padding="6,1.5" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="{Binding AgentTip}">
+                <Border.Style>
+                  <Style TargetType="Border">
+                    <Setter Property="Background" Value="{StaticResource GroupCountBg}"/>
+                    <Setter Property="TextElement.Foreground" Value="{StaticResource Muted}"/>
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding AgentState}" Value="Closed"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                      <DataTrigger Binding="{Binding AgentState}" Value="Working"><Setter Property="Background" Value="{StaticResource Accent}"/><Setter Property="TextElement.Foreground" Value="{StaticResource OnAccent}"/></DataTrigger>
+                      <DataTrigger Binding="{Binding AgentState}" Value="Waiting"><Setter Property="Background" Value="{StaticResource WarningBorder}"/><Setter Property="TextElement.Foreground" Value="{StaticResource WarningInk}"/></DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Border.Style>
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="&#xE99A;" FontFamily="{StaticResource Icons}" FontSize="11" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                  <TextBlock Text="{Binding Agents}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </StackPanel>
+              </Border>
+              <Border DockPanel.Dock="Right" Background="{StaticResource BadgeBg}" CornerRadius="9" Padding="7,1.5" Margin="6,0,0,0" VerticalAlignment="Center">
                 <Border.Style>
                   <Style TargetType="Border">
                     <Style.Triggers>
@@ -295,6 +312,13 @@
                 <DockPanel>
                   <RadioButton x:Name="HistoryMode" Style="{StaticResource Mode}" Content="歷史與分支圖" IsChecked="True" Checked="Mode_Checked" ToolTip="Ctrl+2"/>
                   <RadioButton x:Name="WorkMode" Style="{StaticResource Mode}" Content="工作區" Checked="Mode_Checked" ToolTip="Ctrl+1"/>
+                  <RadioButton x:Name="SessionMode" Style="{StaticResource Mode}" Content="Session" Checked="Mode_Checked" ToolTip="這個專案的 Claude、Codex session (Ctrl+3)"/>
+                  <StackPanel x:Name="SessionTools" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,4,8,4" Visibility="Collapsed" DockPanel.Dock="Right">
+                    <CheckBox x:Name="SessionOld" Content="含舊的和已封存" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0" Click="SessionQuery_Changed" ToolTip="預設只列最近 30 天和正在開著的"/>
+                    <ComboBox x:Name="SessionScope" SelectedIndex="0" SelectionChanged="SessionQuery_Changed" FontSize="12" AutomationProperties.Name="顯示哪些 session">
+                      <ComboBoxItem Content="這個專案"/><ComboBoxItem Content="所有資料夾"/>
+                    </ComboBox>
+                  </StackPanel>
                   <StackPanel x:Name="HistoryTools" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,4,8,4">
                     <ComboBox x:Name="ScopeBox" SelectedIndex="0" SelectionChanged="Query_Changed" Margin="0,0,6,0" FontSize="12" AutomationProperties.Name="顯示哪些分支">
                       <ComboBoxItem Content="所有分支"/><ComboBoxItem Content="只看本機分支"/><ComboBoxItem Content="只看目前分支"/>
@@ -442,6 +466,101 @@
                       <TextBox x:Name="CommitMessage" Padding="8,6" Tag="commit 訊息（Ctrl+Enter 提交）" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="commit 訊息"/>
                     </DockPanel>
                   </Border>
+                </Grid>
+
+                <!-- Claude、Codex session -->
+                <Grid x:Name="SessionView" Visibility="Collapsed" Background="{StaticResource Surface}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="2*" MinWidth="180"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="3*" MinWidth="220"/></Grid.ColumnDefinitions>
+                  <DockPanel>
+                    <Border x:Name="SessionHintBar" DockPanel.Dock="Bottom" Background="{StaticResource HeaderBg}" BorderBrush="{StaticResource LineSubtle}" BorderThickness="0,1,0,0" Padding="12,7" Visibility="Collapsed">
+                      <DockPanel>
+                        <Button x:Name="SessionAll" DockPanel.Dock="Right" Style="{StaticResource CompactButton}" Content="顯示" VerticalAlignment="Center" Margin="8,0,0,0" Click="SessionAll_Click"/>
+                        <TextBlock x:Name="SessionHint" FontSize="12.5" Foreground="{StaticResource Muted}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                      </DockPanel>
+                    </Border>
+                    <ListBox x:Name="SessionList" SelectionChanged="Session_Selected" ItemContainerStyle="{StaticResource Row}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="Session 清單">
+                      <ListBox.ContextMenu><ContextMenu Opened="SessionMenu_Opened"/></ListBox.ContextMenu>
+                      <ListBox.ItemTemplate>
+                        <DataTemplate>
+                          <StackPanel Margin="4,4,4,5" ToolTip="{Binding Tip}">
+                            <DockPanel>
+                              <TextBlock DockPanel.Dock="Right" Text="{Binding When}" FontSize="11.5" Foreground="{StaticResource Muted}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                              <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,3,0,0">
+                              <Border CornerRadius="8" Padding="7,0.5,7,1.5" Margin="0,0,7,0" VerticalAlignment="Center">
+                                <Border.Style>
+                                  <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{StaticResource GroupCountBg}"/>
+                                    <Setter Property="TextElement.Foreground" Value="{StaticResource InkSecondary}"/>
+                                    <Style.Triggers>
+                                      <DataTrigger Binding="{Binding State}" Value="Closed"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                      <DataTrigger Binding="{Binding State}" Value="Working"><Setter Property="Background" Value="{StaticResource Accent}"/><Setter Property="TextElement.Foreground" Value="{StaticResource OnAccent}"/></DataTrigger>
+                                      <DataTrigger Binding="{Binding State}" Value="Waiting"><Setter Property="Background" Value="{StaticResource WarningBorder}"/><Setter Property="TextElement.Foreground" Value="{StaticResource WarningInk}"/></DataTrigger>
+                                    </Style.Triggers>
+                                  </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding StateText}" FontSize="11" FontWeight="SemiBold"/>
+                              </Border>
+                              <TextBlock Text="{Binding Sub}" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            </DockPanel>
+                          </StackPanel>
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                  </DockPanel>
+                  <GridSplitter Grid.Column="1" Width="5"/>
+                  <DockPanel x:Name="SessionDetail" Grid.Column="2" Visibility="Collapsed">
+                    <Border DockPanel.Dock="Top" Background="{StaticResource HeaderBg}" BorderBrush="{StaticResource LineSubtle}" BorderThickness="0,0,0,1" Padding="16,10">
+                      <StackPanel>
+                        <TextBlock x:Name="SessionTitle" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="44" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="SessionState" FontSize="12.5" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        <TextBlock x:Name="SessionDoing" FontSize="12.5" Foreground="{StaticResource Accent}" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+                      </StackPanel>
+                    </Border>
+                    <Border x:Name="StepsPanel" DockPanel.Dock="Top" BorderBrush="{StaticResource LineSubtle}" BorderThickness="0,0,0,1" Padding="16,8,8,8">
+                      <DockPanel>
+                        <TextBlock x:Name="StepsHeader" DockPanel.Dock="Top" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource InkSecondary}" Margin="0,0,0,4"/>
+                        <ScrollViewer MaxHeight="190" VerticalScrollBarVisibility="Auto">
+                          <ItemsControl x:Name="SessionSteps" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate>
+                                <DockPanel Margin="0,2">
+                                  <TextBlock x:Name="Mark" Text="{Binding Mark}" FontFamily="{StaticResource Icons}" FontSize="11" Width="20" Margin="0,3,0,0" Foreground="{StaticResource Hint}"/>
+                                  <TextBlock x:Name="Words" Text="{Binding Text}" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <DataTemplate.Triggers>
+                                  <DataTrigger Binding="{Binding Done}" Value="True"><Setter TargetName="Mark" Property="Foreground" Value="{StaticResource StatusAdd}"/><Setter TargetName="Words" Property="Foreground" Value="{StaticResource Muted}"/></DataTrigger>
+                                  <DataTrigger Binding="{Binding Now}" Value="True"><Setter TargetName="Mark" Property="Foreground" Value="{StaticResource Accent}"/><Setter TargetName="Words" Property="FontWeight" Value="SemiBold"/></DataTrigger>
+                                </DataTemplate.Triggers>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </ScrollViewer>
+                      </DockPanel>
+                    </Border>
+                      <!-- 只畫看得到的對話；整段排版會頓半秒 -->
+                      <ItemsControl x:Name="SessionTalk" Focusable="False" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLength="0" AutomationProperties.Name="最近的對話">
+                        <ItemsControl.Template>
+                          <ControlTemplate TargetType="ItemsControl">
+                            <ScrollViewer x:Name="Scroll" CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,4,16,12"><ItemsPresenter/></ScrollViewer>
+                          </ControlTemplate>
+                        </ItemsControl.Template>
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Border x:Name="Box" CornerRadius="8" Padding="12,8" Margin="0,8,0,0" Background="{StaticResource PanelSubtle}">
+                              <StackPanel>
+                                <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,3"><Run Text="{Binding Who, Mode=OneWay}" FontWeight="SemiBold"/><Run Text="  "/><Run Text="{Binding When, Mode=OneWay}"/></TextBlock>
+                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>
+                              </StackPanel>
+                            </Border>
+                            <DataTemplate.Triggers><DataTrigger Binding="{Binding Me}" Value="True"><Setter TargetName="Box" Property="Background" Value="{StaticResource AccentSoft}"/></DataTrigger></DataTemplate.Triggers>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                  </DockPanel>
                 </Grid>
               </Grid>
             </DockPanel>
