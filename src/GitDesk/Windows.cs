@@ -1,10 +1,40 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 
 namespace GitDesk;
+
+/// <summary>自訂視窗標題列的命令與最大化邊距處理，讓主視窗支援拖拉、最小化、最大化／還原、關閉。</summary>
+public static class TitleBar
+{
+    public static readonly RoutedCommand ToggleMaximizeCommand = new(nameof(ToggleMaximizeCommand), typeof(TitleBar));
+
+    public static readonly DependencyProperty EnableProperty = DependencyProperty.RegisterAttached(
+        "Enable", typeof(bool), typeof(TitleBar), new PropertyMetadata(false, OnEnableChanged));
+
+    public static bool GetEnable(DependencyObject obj) => (bool)obj.GetValue(EnableProperty);
+    public static void SetEnable(DependencyObject obj, bool value) => obj.SetValue(EnableProperty, value);
+
+    static void OnEnableChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not Window w || e.NewValue is not true) return;
+        w.CommandBindings.Add(new CommandBinding(SystemCommands.MinimizeWindowCommand, (_, _) => SystemCommands.MinimizeWindow(w)));
+        w.CommandBindings.Add(new CommandBinding(SystemCommands.MaximizeWindowCommand, (_, _) => SystemCommands.MaximizeWindow(w)));
+        w.CommandBindings.Add(new CommandBinding(SystemCommands.RestoreWindowCommand, (_, _) => SystemCommands.RestoreWindow(w)));
+        w.CommandBindings.Add(new CommandBinding(SystemCommands.CloseWindowCommand, (_, _) => SystemCommands.CloseWindow(w)));
+        w.CommandBindings.Add(new CommandBinding(ToggleMaximizeCommand, (_, _) =>
+        {
+            if (w.WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(w);
+            else SystemCommands.MaximizeWindow(w);
+        }));
+        void SyncBorder() => w.BorderThickness = w.WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
+        w.StateChanged += (_, _) => SyncBorder();
+        SyncBorder();
+    }
+}
 
 /// <summary>檔案歷史與 blame 的獨立視窗。</summary>
 static class FileWindow
@@ -13,6 +43,7 @@ static class FileWindow
     {
         Title = title,
         Owner = owner,
+        Icon = owner.Icon,
         Content = content,
         Width = 1100,
         Height = 680,

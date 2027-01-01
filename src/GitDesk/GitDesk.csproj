@@ -6,6 +6,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TieredPGO>true</TieredPGO>
+    <ApplicationIcon>GitDesk.ico</ApplicationIcon>
   </PropertyGroup>
-  <ItemGroup><InternalsVisibleTo Include="GitDesk.Tests" /></ItemGroup>
+  <ItemGroup>
+    <Resource Include="GitDesk.ico" />
+    <InternalsVisibleTo Include="GitDesk.Tests" />
+  </ItemGroup>
 </Project>
