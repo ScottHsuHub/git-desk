@@ -42,6 +42,8 @@ public partial class MainWindow
         // 分成兩步：下載可以取消，合併不行
         if (!await Do("Pull：下載", [["fetch", "--progress", f["remote"], "refs/heads/" + f["branch"]]], net: true)) return;
         int mode = Array.IndexOf(modes, f["mode"]);
+        if (mode != 2 && await Ops.ConflictsAsync(_repo!.Path, "HEAD", "FETCH_HEAD") is { Count: > 0 } files
+            && !Form.Confirm(this, "Pull 可能會有衝突", $"遠端的變更已經下載，還沒合併。這 {files.Count:N0} 個檔案可能會衝突：\n{Names(files)}", "仍要合併")) { StatusText.Text = "已下載，還沒合併"; return; }
         await Do("Pull", [mode switch { 1 => ["rebase", "FETCH_HEAD"], 2 => ["merge", "--ff-only", "FETCH_HEAD"], _ => ["merge", "--no-edit", "--ff", "FETCH_HEAD"] }]);
     });
 
@@ -164,19 +166,38 @@ public partial class MainWindow
     /// <summary>git 會把傳入的名稱原樣寫進合併訊息，所以給短名；只有名稱重複、會認錯時才用完整的 ref。</summary>
     string ShortOf(RefInfo r) => _snap!.Refs.Count(x => x.Name == r.Name) > 1 ? r.Full : r.Name;
 
-    async Task MergeAsync(string rev, string what)
+    /// <summary>先試算會不會衝突，結果顯示在確認視窗裡；算不出來就不顯示。</summary>
+    Func<CancellationToken, Task<(string Text, bool Warn)>> Predict(string ours, string theirs)
     {
+        var repo = _repo!.Path;
+        return async ct => await Ops.ConflictsAsync(repo, ours, theirs, ct) is not { } files ? ("", false)
+            : files.Count == 0 ? ("預先檢查：不會有衝突", false) : ($"這 {files.Count:N0} 個檔案可能會衝突：\n{Names(files)}", true);
+    }
+
+    /// <param name="into">要合併到哪個本機分支；不填就是目前分支。</param>
+    async Task MergeAsync(string rev, string what, RefInfo? into = null)
+    {
+        into ??= CurrentBranch;
+        bool move = into is { Current: false };
+        var name = into?.Name ?? CurrentName;
         string[] modes = ["能快轉就快轉，否則建立合併 commit", "一律建立合併 commit（--no-ff）", "只快轉，有分岔就停（--ff-only）", "壓成一組變更，由我自己 commit（--squash）"];
         string[][] args = [["--ff"], ["--no-ff"], ["--ff-only"], ["--squash"]];
-        var f = new Form("合併", "合併", $"把 {what} 合併到 {CurrentName}。").Choice("mode", "方式", modes);
+        var f = new Form("合併", "合併", $"把 {what} 合併到 {name}。" + (move ? $"會先切換到 {name}。" : "") + (into is { Behind: > 0 } ? $"\n{name} 比遠端少 {into.Behind} 筆 commit，建議先 Pull。" : ""))
+            .Choice("mode", "方式", modes).Note(Predict(into?.Full ?? "HEAD", rev));
         if (!f.Show(this)) return;
+        if (move && !await Do($"切換到 {name}", [["switch", name]])) return;
         int i = Array.IndexOf(modes, f["mode"]);
         if (await Do($"合併 {what}", [["merge", "--no-edit", .. args[i], rev]]) && i == 3) WorkMode.IsChecked = true;
     }
 
-    async Task RebaseAsync(string rev, string what)
+    async Task RebaseAsync(string rev, string what, RefInfo? branch = null)
     {
-        if (Form.Confirm(this, "Rebase", $"把 {CurrentName} 上你的 commit 重新接到 {what} 後面。這些 commit 的 SHA 會改變；已經推送過的話，之後要強制推送。", "Rebase"))
+        branch ??= CurrentBranch;
+        bool move = branch is { Current: false };
+        var name = branch?.Name ?? CurrentName;
+        if (!new Form("Rebase", "Rebase", $"把 {name} 上你的 commit 重新接到 {what} 後面。" + (move ? $"會先切換到 {name}。" : "") + "這些 commit 的 SHA 會改變；已經推送過的話，之後要強制推送。")
+            .Note(Predict(rev, branch?.Full ?? "HEAD")).Show(this)) return;
+        if (!move || await Do($"切換到 {name}", [["switch", name]]))
             await Do($"Rebase 到 {what}", [["rebase", rev]]);
     }
 
@@ -272,6 +293,8 @@ public partial class MainWindow
                 }
                 else list.Add(Act("刪除分支…", () => DeleteBranchAsync(r), !r.Current));
                 list.Add(new Separator());
+                list.AddRange(FilterItems(n));
+                list.Add(new Separator());
                 list.Add(Item("複製名稱", () => Ui.Copy(r.Name)));
                 return list;
             case StashInfo x:
@@ -281,6 +304,7 @@ public partial class MainWindow
                 return [Act("Fetch", () => Do($"Fetch {m.Name}", [["fetch", "--progress", m.Name]], net: true)),
                     Act("Fetch 並清掉已刪除的遠端分支", () => Do($"Fetch {m.Name}", [["fetch", "--progress", "--prune", m.Name]], net: true)),
                     Act("修改…", () => EditRemoteAsync(m)), Item("複製網址（不含帳密）", () => Ui.Copy(Git.Redact(m.Url).Replace("***@", ""))),
+                    new Separator(), .. FilterItems(n), new Separator(),
                     Act("移除…", async () => { if (Form.Confirm(this, "移除遠端", $"從這個專案移除 {m.Name} 的設定與遠端分支紀錄，伺服器上的內容不受影響。", "移除", true)) await Do("移除遠端", [["remote", "remove", m.Name]]); })];
             case WorktreeInfo w:
                 bool here = w.Path.Equals(_repo!.Path, StringComparison.OrdinalIgnoreCase);
@@ -290,7 +314,7 @@ public partial class MainWindow
                 return [Act("下載或更新到記錄的版本", () => Do("更新子模組", [["submodule", "update", "--init", "--recursive", "--progress", "--", m.Path]], net: true)),
                     Item("開啟", () => OpenRepo(FindRepo(Path.GetFullPath(Path.Combine(_repo!.Path, m.Path))), true), m.Initialized)];
             default:
-                return n.Key switch { "local" => [Act("新分支…", () => NewBranchAsync("HEAD", CurrentName))], "remote" => [Act("新增遠端…", () => EditRemoteAsync(null))], "tags" => [Act("新標籤…", () => NewTagAsync("HEAD", CurrentName))], _ => [] };
+                return n.Key switch { "local" => [Act("新分支…", () => NewBranchAsync("HEAD", CurrentName))], "remote" => [Act("新增遠端…", () => EditRemoteAsync(null))], "tags" => [Act("新標籤…", () => NewTagAsync("HEAD", CurrentName)), .. FilterItems(n)], _ => FilterItems(n) };
         }
     }
 
@@ -483,8 +507,13 @@ public partial class MainWindow
     // ---- 更多 ----
     void More_Click(object s, RoutedEventArgs e)
     {
+        OpenMenu(MoreButton, [Item("搜尋專案、分支或操作 (Ctrl+P)", () => OpenPalette()), new Separator(), .. MoreItems()]);
+    }
+
+    List<object> MoreItems()
+    {
         MenuItem Act(string t, Func<Task> f, bool on = true) => Item(t, () => Fire(f), on);
-        OpenMenu(MoreButton,
+        return
         [
             Act("Fetch 並清掉已刪除的遠端分支", () => Do("Fetch", [["fetch", "--all", "--prune", "--progress"]], net: true)),
             Act("新增遠端…", () => EditRemoteAsync(null)), Act("建立合併請求（MR）…", () => OpenMergeRequest(CurrentBranch), CurrentBranch is not null), Act("新增 worktree…", AddWorktreeAsync),
@@ -492,7 +521,7 @@ public partial class MainWindow
             Act("Reflog（找回消失的 commit）", () => { HistoryMode.IsChecked = true; SearchBox.Text = ""; _reflog = true; return ReloadAsync(); }),
             Act("套用 patch…", ApplyPatchFileAsync), Act("整理儲存空間（git gc）", () => Do("整理儲存空間", [["gc"]])),
             new Separator(), Act("專案設定…", RepoSettingsAsync), Act($"檢查更新（目前 {Updater.Current}）", () => CheckUpdateAsync(true, Updater.InstallDir)),
-        ]);
+        ];
     }
 
     async Task AddWorktreeAsync()

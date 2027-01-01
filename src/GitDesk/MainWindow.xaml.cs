@@ -24,6 +24,10 @@ public sealed class RepoItem(RepoEntry entry) : INotifyPropertyChanged
     public string Draft { get; set; } = "";
     /// <summary>上次看到的內容，切回分頁時先顯示它。</summary>
     public (Snapshot Snap, List<CommitRow> Log, LogQuery Query)? Cache { get; set; }
+    /// <summary>可以復原的操作，最新的在最上面。</summary>
+    public Stack<UndoStep> Undo { get; } = new();
+    /// <summary>停在衝突的操作，以及它開始前的狀態。</summary>
+    public (string Title, Snapshot Before)? Started { get; set; }
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public void Set(RepoStatus s)
@@ -97,11 +101,13 @@ public partial class MainWindow : Window
     {
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         if (e.Key == Key.F5) Refresh();
+        else if (ctrl && e.Key == Key.P) OpenPalette();
         else if (!ctrl || _repo is null) return;
         else if (e.Key == Key.D1) WorkMode.IsChecked = true;
         else if (e.Key == Key.D2) HistoryMode.IsChecked = true;
         else if (e.Key == Key.F) { HistoryMode.IsChecked = true; SearchBox.Focus(); SearchBox.SelectAll(); }
         else if (e.Key == Key.W) CloseTab(_repo);
+        else if (e.Key == Key.Z && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase { IsReadOnly: false }) Fire(UndoAsync); // 打字時的 Ctrl+Z 是復原文字
         else if (e.Key == Key.Enter && WorkMode.IsChecked == true) Fire(CommitAsync);
         else return;
         e.Handled = true;
@@ -180,11 +186,11 @@ public partial class MainWindow : Window
 
     void Refresh() { _ = ScanAsync(Restart(ref _statusCts)); if (_repo is not null) Fire(ReloadAsync); }
 
-    void Add_Click(object s, RoutedEventArgs e) => OpenMenu(AddButton,
+    void Add_Click(object s, RoutedEventArgs e) => OpenMenu(AddButton, [.. AddItems(), new Separator(), Item("重新整理 (F5)", Refresh)]);
+    IEnumerable<object> AddItems() =>
     [
         Item("加入現有的資料夾…", AddFolder), Item("Clone 遠端專案…", () => Fire(CloneAsync)), Item("建立新的 repo…", () => Fire(InitAsync)),
-        new Separator(), Item("重新整理 (F5)", Refresh),
-    ]);
+    ];
 
     void AddFolder()
     {
@@ -246,7 +252,7 @@ public partial class MainWindow : Window
             Amend.IsChecked = false;
             RepoView.Visibility = Visibility.Visible;
             Title = $"{r.Name} - Git Desk";
-            if (r.Cache is { } c && c.Query == new LogQuery(Query.Scope, Query.Topo))
+            if (r.Cache is { } c && c.Query == Query with { Kind = default, Search = "", Reflog = false })
             {
                 // 先顯示上次的內容，再到背後確認；有變才重畫
                 ClearRepoView();
@@ -288,7 +294,8 @@ public partial class MainWindow : Window
     void ClearRepoView()
     {
         Sync(() => { RefTree.ItemsSource = null; CommitList.ItemsSource = null; StagedList.ItemsSource = UnstagedList.ItemsSource = null; SearchBox.Text = ""; });
-        ClearSearch.Visibility = Banner.Visibility = Visibility.Collapsed;
+        ClearSearch.Visibility = Banner.Visibility = FilterBar.Visibility = Visibility.Collapsed;
+        UndoButton.IsEnabled = false;
         HistoryMessage.Text = "讀取中…";
         ShowFiles([]);
         CommitDetail.Text = "";
@@ -318,6 +325,7 @@ public partial class MainWindow : Window
         _snap = snap;
         repo.Set(snap.Status);
         ShowHeader(snap);
+        ShowFilterBar();
         ShowRefs();
         ShowWork();
         ShowLog(log);
@@ -351,6 +359,7 @@ public partial class MainWindow : Window
         ContinueButton.Content = s.State == RepoState.Merge ? "完成合併" : "繼續";
         ContinueButton.Visibility = AbortButton.Visibility = name != "" ? Visibility.Visible : Visibility.Collapsed;
         ContinueButton.IsEnabled = conflicts == 0;
+        ShowUndo();
         SkipButton.Visibility = s.State is RepoState.Rebase or RepoState.CherryPick or RepoState.Revert or RepoState.ApplyPatch ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -360,11 +369,12 @@ public partial class MainWindow : Window
         bool work = WorkMode.IsChecked == true;
         WorkView.Visibility = work ? Visibility.Visible : Visibility.Collapsed;
         HistoryView.Visibility = HistoryTools.Visibility = work ? Visibility.Collapsed : Visibility.Visible;
+        ShowFilterBar();
     }
 
     // ---- 執行 git 操作 ----
     /// <summary>依序執行，任何一步失敗就停；完成後重新整理。回傳是否全部成功。</summary>
-    async Task<bool> Do(string title, IEnumerable<string[]> steps, byte[]? stdin = null, bool net = false, IReadOnlyDictionary<string, string>? env = null, string? at = null)
+    async Task<bool> Do(string title, IEnumerable<string[]> steps, byte[]? stdin = null, bool net = false, IReadOnlyDictionary<string, string>? env = null, string? at = null, bool track = true)
     {
         if (_op is not null) { StatusText.Text = "請等目前的操作完成"; return false; }
         var repo = _repo;
@@ -378,9 +388,14 @@ public partial class MainWindow : Window
         CancelOp.Visibility = net ? Visibility.Visible : Visibility.Collapsed;
         Toolbar.IsEnabled = CommitButton.IsEnabled = false;
         GitResult? bad = null; bool cancelled = false;
+        var list = steps.ToList();
+        var tracked = track && at is null && repo == _repo ? list.FindLast(Undo.Tracks) : null;
+        var before = tracked is null ? null : _snap;
         try
         {
-            foreach (var args in steps)
+            // 畫面可能還沒跟上終端機或其他程式的變動，對不上就不記錄，免得之後復原到錯的地方
+            if (before is not null && await Git.TryAsync(dir, default, "rev-parse", "HEAD") != before.Status.Head) before = null;
+            foreach (var args in list)
             {
                 Log($"[{Path.GetFileName(dir)}] git {string.Join(" ", args.Select(a => a.Contains(' ') || a == "" ? $"\"{a}\"" : a))}");
                 var r = await Git.ExecAsync(dir, args, stdin, line => Dispatcher.BeginInvoke(() => { if (_op == cts) StatusText.Text = $"{title}：{Git.Redact(line)}"; }), cts.Token, env);
@@ -396,6 +411,11 @@ public partial class MainWindow : Window
             Toolbar.IsEnabled = CommitButton.IsEnabled = true;
         }
         if (repo is not null) { if (repo == _repo) await ReloadAsync(); else await ScanOne(repo, default); }
+        if (before is not null && repo == _repo && _snap is { } after && after != before)
+        {
+            var text = tracked![0] == "commit" && stdin is not null ? System.Text.Encoding.UTF8.GetString(stdin) : null;
+            Remember(repo!, text is null ? title : $"Commit：{text.Split('\n')[0].Trim()}", tracked, before, after, tracked.Contains("--amend") ? null : text);
+        }
         if (cancelled) { StatusText.Text = title + "：已取消"; return false; }
         if (bad is null) { StatusText.Text = title + "：完成"; return true; }
         if (repo == _repo && _snap?.Status.Files.Any(f => f.Area == Area.Conflict) == true)

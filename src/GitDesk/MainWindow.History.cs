@@ -20,6 +20,8 @@ public sealed class RefNode(NodeKind kind, string title, string key)
     public object? Data { get; init; }
     public List<RefNode> Children { get; } = [];
     public bool IsExpanded { get; set; }
+    /// <summary>沒有顯示在分支圖上的分支用淡色。</summary>
+    public double Opacity { get; init; } = 1;
     public override string ToString() => $"{title} {Badge}";
 }
 
@@ -37,13 +39,13 @@ public partial class MainWindow
     CancellationTokenSource _filesCts = new();
 
     LogQuery Query => new((LogScope)ScopeBox.SelectedIndex, OrderBox.SelectedIndex == 1, (SearchKind)SearchKindBox.SelectedIndex,
-        (SearchKind)SearchKindBox.SelectedIndex == SearchKind.Hash ? "" : SearchBox.Text.Trim(), _reflog);
+        (SearchKind)SearchKindBox.SelectedIndex == SearchKind.Hash ? "" : SearchBox.Text.Trim(), _reflog, string.Join('\n', Only), Only.Count > 0 ? "" : string.Join('\n', Hidden));
 
     // ---- 分支樹 ----
     void ShowRefs()
     {
         if (_snap is not { } s) return;
-        var key = $"{_repo!.Path}\n{s.Signature[s.Signature.IndexOf('\x1e')..]}\n{RefFilter.Text}\n{string.Join("\n", s.Remotes)}{string.Join("\n", s.Submodules)}";
+        var key = $"{_repo!.Path}\n{s.Signature[s.Signature.IndexOf('\x1e')..]}\n{RefFilter.Text}\n{string.Join("\n", s.Remotes)}{string.Join("\n", s.Submodules)}\n{string.Join("\n", Only)}\n-{string.Join("\n", Hidden)}";
         if (key == _treeKey && RefTree.ItemsSource is not null) return; // 分支沒變就不重建，也保留捲動位置
         _treeKey = key;
         foreach (var n in Flatten(RefTree.ItemsSource as List<RefNode> ?? [])) if (n.Children.Count > 0 && _treeFilter == "") _expanded[n.Key] = n.IsExpanded;
@@ -63,7 +65,7 @@ public partial class MainWindow
                 at = next;
             }
             var badge = r.Gone ? "遠端已刪除" : string.Join(" ", new[] { r.Behind > 0 ? $"↓{r.Behind}" : "", r.Ahead > 0 ? $"↑{r.Ahead}" : "" }.Where(x => x != ""));
-            at.Children.Add(new(NodeKind.Ref, (r.Current ? "✓ " : "") + parts[^1], r.Full) { Data = r, Badge = badge, Current = r.Current, Tip = r.Upstream == "" ? r.Name : $"{r.Name}\n追蹤 {r.Upstream["refs/remotes/".Length..]}" });
+            at.Children.Add(new(NodeKind.Ref, (r.Current ? "✓ " : "") + parts[^1], r.Full) { Data = r, Badge = badge, Current = r.Current, Opacity = Shown(r.Full) ? 1 : 0.45, Tip = r.Name + (r.Upstream == "" ? "" : $"\n追蹤 {r.Upstream["refs/remotes/".Length..]}") + (Shown(r.Full) ? "" : "\n沒有顯示在分支圖上") });
         }
 
         var local = Section("分支", "local", true);
@@ -102,7 +104,7 @@ public partial class MainWindow
     void Ref_Selected(object s, RoutedPropertyChangedEventArgs<object> e)
     {
         if (_syncing || e.NewValue is not RefNode n) return;
-        if (n.Data is RefInfo r) Fire(() => JumpToAsync(r.Commit));
+        if (n.Data is RefInfo r) Fire(() => JumpToRefAsync(r));
         else if (n.Data is StashInfo x) Fire(() => ShowStashAsync(x));
     }
 
@@ -125,7 +127,7 @@ public partial class MainWindow
         _graph = new(); _rows = []; _loaded = 0; _maxLanes = 0;
         if (_snap!.Status.Files.Count > 0 && _shownQuery.HasGraph)
         {
-            var head = _snap.Status.Unborn ? [] : new[] { log.FirstOrDefault(c => c.Refs.Any(r => r.Current))?.Hash ?? "HEAD" };
+            var head = _snap.Status.Unborn ? [] : new[] { log.Any(c => c.Hash == _snap.Status.Head) ? _snap.Status.Head : "HEAD" };
             var work = new CommitRow { Subject = $"未提交的變更（{_snap.Status.Files.Select(f => f.Path).Distinct().Count():N0} 個檔案）" };
             work.Graph = _graph.Add(null, head);
             // HEAD 不在這一頁時先不畫線，免得虛線一路拉到底
@@ -135,7 +137,7 @@ public partial class MainWindow
         Append(log);
         GraphColumn.Width = _shownQuery.HasGraph ? Math.Clamp(_maxLanes, 2, 18) * GraphCell.Lane + 16 : 0;
         FitSubject();
-        HistoryMessage.Text = _rows.Count > 0 ? "" : _shownQuery.Search != "" ? "找不到符合的 commit" : "還沒有任何 commit";
+        HistoryMessage.Text = _rows.Count > 0 ? "" : _shownQuery.Search != "" ? "找不到符合的 commit" : Only.Count > 0 ? "選的分支都不在了，請按「顯示全部」" : "還沒有任何 commit";
         ClearSearch.Visibility = _shownQuery.HasGraph ? Visibility.Collapsed : Visibility.Visible;
         ClearSearch.Content = _reflog ? "離開 Reflog" : "清除";
         Sync(() => CommitList.ItemsSource = _rows);
@@ -183,6 +185,14 @@ public partial class MainWindow
         }
     }
 
+    Task JumpToRefAsync(RefInfo r)
+    {
+        if (Shown(r.Full) || _rows.Any(c => c.Hash == r.Commit)) return JumpToAsync(r.Commit);
+        HistoryMode.IsChecked = true;
+        StatusText.Text = $"{r.Name} 沒有顯示在分支圖上，按右鍵可以改成顯示"; // 直接找的話會把整個歷史都載入
+        return Task.CompletedTask;
+    }
+
     internal void Jump(string hash) => Fire(() => JumpToAsync(hash));
 
     internal async Task JumpToAsync(string hash)
@@ -209,7 +219,7 @@ public partial class MainWindow
             await LoadMoreAsync();
             if (_rows.Count == from) break;
         }
-        StatusText.Text = $"找不到 commit {hash[..Math.Min(8, hash.Length)]}";
+        StatusText.Text = $"找不到 commit {hash[..Math.Min(8, hash.Length)]}" + (Filtered ? "，目前分支圖只顯示部分分支" : "");
     }
 
     void Query_Changed(object s, SelectionChangedEventArgs e) { if (!_syncing && IsLoaded && _repo is not null) Fire(ReloadAsync); }

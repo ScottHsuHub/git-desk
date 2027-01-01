@@ -33,6 +33,14 @@ public static class Ops
             : [["rm", "-q", "-f", "--", path]];
     }
 
+    /// <summary>試算合併後會衝突的檔案，不動工作目錄和分支。分岔很遠的大專案可能要幾秒；git 太舊或算不出來就回傳 null。</summary>
+    public static async Task<List<string>?> ConflictsAsync(string repo, string ours, string theirs, CancellationToken ct = default)
+    {
+        var r = await Git.ExecAsync(repo, ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs], ct: ct);
+        // 找不到分支時也是回傳 1，但不會有輸出
+        return r.Code switch { 0 => [], 1 when r.Out != "" => r.Out.Split('\0', StringSplitOptions.RemoveEmptyEntries).Skip(1).Distinct().ToList(), _ => null };
+    }
+
     public static bool HasConflictMarkers(string file)
     {
         if (!File.Exists(file)) return false;

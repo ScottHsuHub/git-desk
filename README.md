@@ -24,15 +24,18 @@ dotnet run --project src\GitDesk -c Release
 |---|---|
 | 專案清單 | 第一次啟動匯入 SourceTree 書籤，可分組、搜尋、只看有變更的、全部 Fetch、Clone、建立 repo。`●` 未提交、`↑` 未推送、`↓` 遠端較新 |
 | 分頁 | 單擊專案開暫時分頁（斜體，會被下一個換掉），雙擊固定。下次啟動會還原 |
-| 分支樹 | 本機、遠端、標籤、Stash、worktree、子模組；單擊跳到 commit，雙擊切換分支，右鍵是全部操作 |
+| 分支樹 | 本機、遠端、標籤、Stash、worktree、子模組；單擊跳到 commit，雙擊切換分支，右鍵是全部操作。把分支拖到另一條上，可以選合併或 rebase |
 | 歷史與分支圖 | 所有分支的線圖，捲到底自動接著載入；可搜尋訊息、作者、路徑、程式內容、SHA；選兩筆會比較差異 |
+| 只看或隱藏分支 | 在分支樹對分支、資料夾、遠端或標籤按右鍵，分支圖可以只看那幾條，或把它們藏起來；每個專案各自記住 |
+| 復原 | 退回上一步：commit、切換、合併、Pull、rebase、重設、cherry-pick、revert、建立／刪除／改名本機分支。可以連續退，關掉程式就清空 |
+| 衝突預先檢查 | 合併、rebase、Pull 之前先試算，列出可能衝突的檔案，不動工作目錄 |
 | commit 右鍵 | 建分支、標籤、切換、合併、rebase、整理 commit（互動式 rebase）、重設、cherry-pick、revert、匯出 patch／zip、網頁開啟 |
 | issue 連結 | commit 訊息裡的 `#12`、`feature/#12`、`群組/專案!45`、網址可以點，右鍵選單也有。網址依遠端位置推出來，GitHub 和 GitLab 的格式不同 |
 | 工作區 | 暫存／取消／捨棄整個檔案或選取的行（選 `@@` 列等於整段）、commit、amend、完成後 Push |
 | 檔案右鍵 | 檔案歷史、blame、外部比較、還原成某版本、另存、.gitignore、停止追蹤、解衝突選一邊 |
 | 更多 | Reflog、套用 patch、worktree、建立 MR、姓名與 Email 設定、gc |
 
-快捷鍵：F5 重新整理、Ctrl+1 工作區、Ctrl+2 歷史、Ctrl+F 搜尋、Ctrl+Enter commit、Ctrl+W 關分頁。
+快捷鍵：Ctrl+P 搜尋專案、分支或操作、Ctrl+Z 復原上一步、F5 重新整理、Ctrl+1 工作區、Ctrl+2 歷史、Ctrl+F 搜尋、Ctrl+Enter commit、Ctrl+W 關分頁。
 
 每個執行過的指令和 git 的回應都在右下角「操作紀錄」，網址裡的帳密會遮掉。
 
@@ -46,9 +49,11 @@ dotnet run --project src\GitDesk -c Release
 | `History.cs` | commit、分支狀態、blame，以及分支圖排線 `GraphBuilder` |
 | `DiffReader.cs`、`Patch.cs` | 分段讀 diff；部分暫存的 patch，全程處理原始位元組 |
 | `Links.cs` | 找出訊息裡的 issue、MR 編號與網址 |
+| `Undo.cs` | 比較操作前後的分支位置，算出怎麼退回去 |
+| `Palette.cs` | Ctrl+P 搜尋框 |
 | `Ops.cs` | 多步驟或要特別小心的寫入操作、錯誤訊息的白話說明 |
 | `Updater.cs` | 查 GitHub Release、下載並核對、啟動安裝檔；畫面在 `MainWindow.Update.cs` |
-| `MainWindow.*.cs` | `History` 歷史與分支樹、`Work` 工作區、`Actions` 選單與對話框 |
+| `MainWindow.*.cs` | `History` 歷史與分支樹、`Work` 工作區、`Actions` 選單與對話框、`Filter` 只看或隱藏分支、`Undo` 復原、`Drag` 拖曳合併 |
 
 開發時要注意：
 
@@ -78,7 +83,11 @@ src\GitDesk\bin\Release\net10.0-windows\GitDesk.exe --bench <repo> <commit> <輸
 
 ## 還沒有的功能與已知限制
 
-- 沒有 Git-flow 按鈕、Git LFS 管理、bisect、自訂動作、語法上色、拖曳合併、深色主題、檔案樹狀檢視。
+- 沒有 Git-flow 按鈕、Git LFS 管理、bisect、自訂動作、語法上色、深色主題、檔案樹狀檢視。
+- 復原只處理本機：推送、捨棄變更、stash、標籤不能復原；hard 重設能找回 commit，但找不回沒提交的變更。在終端機或其他程式動過分支之後，之前的步驟就不能復原。
+- 拖曳合併只在左側的分支樹，不能拖分支圖上的標籤。
+- rebase 的衝突檢查是用合併試算的，實際衝突的檔案可能不同。
+- 隱藏的分支如果有標籤指著，commit 還是會出現，要連標籤一起隱藏。
 - 像 `TKT#12` 這種前面緊接英數字的編號，只有前面是清單裡的專案名稱才會變成連結，避免把其他系統的單號連錯。
 - 含合併 commit 的範圍不能用「整理 commit」。
 - 改名的檔案、未追蹤的檔案只能整個暫存，不能只暫存幾行。

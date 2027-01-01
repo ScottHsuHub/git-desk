@@ -1,7 +1,10 @@
 namespace GitDesk;
 
 public enum RefKind { Head, Local, Remote, Tag }
-public sealed record RefLabel(RefKind Kind, string Name, bool Current = false);
+public sealed record RefLabel(RefKind Kind, string Name, bool Current = false)
+{
+    public string Full => Kind switch { RefKind.Local => "refs/heads/", RefKind.Remote => "refs/remotes/", RefKind.Tag => "refs/tags/", _ => "" } + Name;
+}
 
 /// <summary>圖上的一段線。Half：0 整列直線、1 上半（進入節點）、2 下半（離開節點）。</summary>
 public readonly record struct GraphLine(int From, int To, int Color, int Half);
@@ -16,7 +19,7 @@ public sealed class CommitRow
     public string Email { get; init; } = "";
     public DateTime Date { get; init; }
     public string Subject { get; init; } = "";
-    public RefLabel[] Refs { get; init; } = [];
+    public RefLabel[] Refs { get; set; } = [];
     public GraphRow? Graph { get; set; }
     public string DateText => Hash is null ? "" : Date.ToString("yyyy-MM-dd HH:mm");
     public string ShortHash => Hash?[..8] ?? "";
@@ -25,7 +28,7 @@ public sealed class CommitRow
 
 public enum LogScope { All, Local, Current }
 public enum SearchKind { Message, Author, Path, Content, Hash }
-public sealed record LogQuery(LogScope Scope = LogScope.All, bool Topo = false, SearchKind Kind = SearchKind.Message, string Search = "", bool Reflog = false)
+public sealed record LogQuery(LogScope Scope = LogScope.All, bool Topo = false, SearchKind Kind = SearchKind.Message, string Search = "", bool Reflog = false, string Only = "", string Hidden = "")
 {
     public bool HasGraph => Search == "" && !Reflog;
 }
@@ -114,15 +117,29 @@ public static partial class Git
                     SearchKind.Path => [],
                     _ => (string[])["-i", "-F", $"--grep={q.Search}"],
                 });
-            a.AddRange(q.Scope switch
+            // 只看某幾條時不管範圍；分支可能已經刪掉，所以找不到的就略過
+            if (q.Only != "") a.AddRange(["--ignore-missing", .. q.Only.Split('\n').Select(p => p.EndsWith("/*") ? "--glob=" + p : p)]);
+            else
             {
-                LogScope.All => ["--exclude=refs/stash", "--all"],
-                LogScope.Local => ["--branches", "HEAD"],
-                _ => (string[])["HEAD"],
-            });
+                // origin/HEAD 只是指向預設分支的捷徑，不排除的話那條分支會藏不掉
+                if (q.Hidden != "") a.AddRange([.. q.Hidden.Split('\n').Select(p => "--exclude=" + p), "--exclude=refs/remotes/*/HEAD"]);
+                a.AddRange(q.Scope switch
+                {
+                    LogScope.All => ["--exclude=refs/stash", "--all"],
+                    LogScope.Local => ["--glob=refs/heads/*", "HEAD"],
+                    _ => (string[])["HEAD"],
+                });
+            }
             if (q.Kind == SearchKind.Path && q.Search != "") a.AddRange(["--", q.Search]);
         }
-        try { return ParseLog(await RunAsync(repo, ct, [.. a])); }
+        try
+        {
+            var rows = ParseLog(await RunAsync(repo, ct, [.. a]));
+            if (q.Hidden == "" || q.Only != "") return rows;
+            var hidden = q.Hidden.Split('\n');
+            foreach (var c in rows) if (c.Refs.Length > 0) c.Refs = c.Refs.Where(r => r.Current || !hidden.Any(p => RefFilterList.Match(p, r.Full))).ToArray();
+            return rows;
+        }
         catch (GitException) when (q.Scope != LogScope.All || q.Reflog)
         {
             if (await TryAsync(repo, ct, "rev-parse", "--verify", "-q", "HEAD") is null) return []; // 還沒有任何 commit

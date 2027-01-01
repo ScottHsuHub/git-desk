@@ -8,6 +8,9 @@ public sealed class RepoEntry
 {
     public string Path { get; set; } = "";
     public string Group { get; set; } = "";
+    /// <summary>分支圖只看這些 ref；有值時 Hidden 先不管。</summary>
+    public List<string>? Only { get; set; }
+    public List<string>? Hidden { get; set; }
 }
 
 public sealed class Settings
@@ -20,7 +23,7 @@ public sealed class Settings
     bool _readOnly;
 
     static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".git-desk", "settings.json");
-    static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    static readonly JsonSerializerOptions Json = new() { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>不讀也不寫設定檔，測試用。</summary>
     public static Settings InMemory() => new() { _readOnly = true };

@@ -21,7 +21,7 @@ public sealed record FileChange(char Status, string Path, string? OldPath, Area 
     public override string ToString() => $"{Status} {Tip} {AreaText}";
 }
 
-public sealed record RepoStatus(string Branch, bool Unborn, string? Upstream, int Ahead, int Behind, List<FileChange> Files)
+public sealed record RepoStatus(string Branch, bool Unborn, string? Upstream, int Ahead, int Behind, List<FileChange> Files, string Head = "")
 {
     public bool Detached => Branch == "(detached)";
 }
@@ -187,13 +187,13 @@ public static partial class Git
 
     public static RepoStatus ParseStatus(string text)
     {
-        string branch = ""; string? upstream = null; bool unborn = false; int ahead = 0, behind = 0;
+        string branch = "", head = ""; string? upstream = null; bool unborn = false; int ahead = 0, behind = 0;
         var files = new List<FileChange>();
         var items = text.Split('\0');
         for (int i = 0; i < items.Length; i++)
         {
             var s = items[i];
-            if (s.StartsWith("# branch.oid ")) unborn = s[13..] == "(initial)";
+            if (s.StartsWith("# branch.oid ")) { head = s[13..]; unborn = head == "(initial)"; }
             else if (s.StartsWith("# branch.head ")) branch = s[14..];
             else if (s.StartsWith("# branch.upstream ")) upstream = s[18..];
             else if (s.StartsWith("# branch.ab "))
@@ -212,7 +212,7 @@ public static partial class Git
                 if (s[3] != '.') files.Add(new(s[3], path, s[3] is 'R' or 'C' ? old : null, Area.Unstaged));
             }
         }
-        return new(branch, unborn, upstream, ahead, behind, files);
+        return new(branch, unborn, upstream, ahead, behind, files, head);
     }
 
     /// <summary>只列檔名，不計算內容差異；合併 commit 和第一個父節點比較。</summary>

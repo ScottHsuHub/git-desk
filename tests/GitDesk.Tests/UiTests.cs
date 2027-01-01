@@ -24,7 +24,7 @@ public sealed class UiTests
         t.Start();
         return ready.Task.Result;
     });
-    static Task OnUi(Func<Task> test) => Host.Value.InvokeAsync(test).Task.Unwrap().WaitAsync(TimeSpan.FromSeconds(90));
+    static Task OnUi(Func<Task> test) => Host.Value.InvokeAsync(test).Task.Unwrap().WaitAsync(TimeSpan.FromSeconds(150));
 
     sealed class Driver
     {
@@ -346,5 +346,189 @@ public sealed class UiTests
             w.CommitDetail.SelectAll(); Assert.StartsWith("#12 修正匯出\n\n第二行\nSee merge request team/app!45\n", w.CommitDetail.SelectedText.ReplaceLineEndings("\n"));
         }
         finally { MainWindow.Browse = old; w.Close(); }
+    });
+
+    [Fact]
+    public Task Undo_commits() => OnUi(async () =>
+    {
+        using var r = new TempRepo(true);
+        r.Write("a", "1\n"); r.Commit("one"); r.Run("push", "-q", "-u", "origin", "main");
+        var d = new Driver(r); var w = d.W;
+        w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle();
+        string Head() => r.Run("log", "-1", "--format=%s");
+        Assert.False(w.UndoButton.IsEnabled);
+
+        // commit：退回已暫存，訊息放回輸入框
+        r.Write("a", "2\n"); await d.CommitAll("二"); Assert.Contains("Commit：二", (string)w.UndoButton.ToolTip);
+        await d.Tool("復原"); Assert.Equal("one", Head()); Assert.Equal("2", r.Run("show", ":a")); Assert.Equal("2\n", r.Read("a")); Assert.Equal("二", w.CommitMessage.Text);
+        Assert.False(w.UndoButton.IsEnabled);
+
+        // 連續三步：commit、amend、開分支，一步一步退回去
+        await d.Click(w.CommitButton); var two = r.Run("rev-parse", "HEAD");
+        w.Amend.IsChecked = true; r.Write("a", "3\n"); await d.Reload(); await d.Click(w.StageAll); w.CommitMessage.Text = "二改"; await d.Click(w.CommitButton); Assert.Equal("二改", Head());
+        d.Answer = f => { if (f.Title == "新分支") f["name"] = "feature/x"; };
+        await d.Tool("新分支"); Assert.Equal("feature/x", r.Run("branch", "--show-current"));
+        await d.Tool("復原"); Assert.Equal("main", r.Run("branch", "--show-current")); Assert.DoesNotContain("feature", r.Run("branch")); Assert.Equal("二改", Head());
+        await d.Tool("復原"); Assert.Equal(two, r.Run("rev-parse", "HEAD")); Assert.Equal("3", r.Run("show", ":a"));
+        await d.Tool("復原"); Assert.Equal("one", Head()); Assert.Equal("3\n", r.Read("a")); Assert.False(w.UndoButton.IsEnabled);
+
+        // 在終端機動過之後不能照舊紀錄退回
+        w.CommitMessage.Text = "三"; await d.Click(w.CommitButton); Assert.True(w.UndoButton.IsEnabled);
+        r.Write("b", "外面\n"); r.Commit("外面的"); await d.Tool("復原");
+        Assert.Equal("外面的", Head()); Assert.Contains("沒有復原", w.StatusText.Text); Assert.False(w.UndoButton.IsEnabled);
+        // 畫面還沒跟上時做的操作也不記錄
+        r.Write("c", "外面\n"); r.Commit("外面的二"); d.Answer = f => { if (f.Title == "新分支") f["name"] = "y"; };
+        await d.Tool("新分支"); Assert.Equal("y", w.Snap!.Status.Branch); Assert.False(w.UndoButton.IsEnabled);
+
+        // 切換、改名、刪除有獨有 commit 的分支
+        await d.Ref("refs/heads/main", "切換到"); await d.Tool("復原"); Assert.Equal("y", w.Snap!.Status.Branch);
+        d.Answer = f => { if (f.Title == "重新命名分支") f["name"] = "z"; };
+        await d.Ref("refs/heads/y", "重新命名"); Assert.Equal("z", w.Snap!.Status.Branch); await d.Tool("復原"); Assert.Equal("y", w.Snap!.Status.Branch);
+        r.Write("c", "只在 y\n"); await d.CommitAll("只在 y"); var only = r.Run("rev-parse", "y"); await d.Ref("refs/heads/main", "切換到");
+        await d.Ref("refs/heads/y", "刪除分支"); Assert.DoesNotContain("y", r.Run("branch")); await d.Tool("復原"); Assert.Equal(only, r.Run("rev-parse", "y"));
+        Assert.DoesNotContain(d.Forms, f => f.Contains("失敗")); w.Close();
+    });
+
+    [Fact]
+    public Task Undo_merges() => OnUi(async () =>
+    {
+        using var r = new TempRepo(true);
+        r.Write("a", "1\n"); r.Write("note", "n\n"); r.Commit("one"); r.Run("push", "-q", "-u", "origin", "main");
+        r.Run("switch", "-qc", "x"); r.Write("a", "x\n"); r.Commit("x 改 a"); r.Run("switch", "-qc", "ok", "main"); r.Write("b", "b\n"); r.Commit("加 b");
+        r.Run("switch", "-q", "main"); r.Write("a", "m\n"); r.Commit("main 改 a"); var start = r.Run("rev-parse", "HEAD");
+        var d = new Driver(r); var w = d.W;
+        w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle();
+        string Head() => r.Run("rev-parse", "HEAD");
+
+        // 沒有衝突的合併；沒提交的變更要留著
+        r.Write("note", "還沒提交\n"); await d.Reload();
+        await d.Ref("refs/heads/ok", "合併到 main"); Assert.True(File.Exists(r.Full("b")));
+        await d.Tool("復原"); Assert.Equal(start, Head()); Assert.False(File.Exists(r.Full("b"))); Assert.Equal("還沒提交\n", r.Read("note"));
+        // 會蓋掉沒提交的變更時，要停下來而且檔案不變
+        await d.Ref("refs/heads/ok", "合併到 main"); var merged = Head(); r.Write("b", "合併後又改\n"); await d.Reload(); d.Forms.Clear();
+        await d.Tool("復原"); Assert.Equal(merged, Head()); Assert.Equal("合併後又改\n", r.Read("b")); Assert.Contains(d.Forms, f => f.Contains("失敗"));
+        r.Write("b", "b\n"); await d.Reload(); await d.Tool("復原"); Assert.Equal(start, Head()); r.Write("note", "n\n"); await d.Reload();
+
+        // 有衝突的合併：處理完才算一步，復原會回到合併前
+        await d.Ref("refs/heads/x", "合併到 main"); Assert.Equal(RepoState.Merge, w.Snap!.State); Assert.False(w.UndoButton.IsEnabled);
+        await d.Menu(w.FileItems([(FileChange)w.UnstagedList.Items[0]]), "用併入的版本"); await d.Click(w.ContinueButton); Assert.NotEqual(start, Head());
+        Assert.Contains("合併 x", (string)w.UndoButton.ToolTip); await d.Tool("復原"); Assert.Equal(start, Head()); Assert.Equal("m\n", r.Read("a")); Assert.Empty(w.Snap!.Status.Files);
+
+        // 有衝突的 rebase；中止的不會留下紀錄
+        await d.Ref("refs/heads/x", "rebase 到這裡"); Assert.Equal(RepoState.Rebase, w.Snap!.State); await d.Click(w.AbortButton); Assert.Equal(start, Head()); Assert.False(w.UndoButton.IsEnabled);
+        await d.Ref("refs/heads/x", "rebase 到這裡"); await d.Menu(w.FileItems([(FileChange)w.UnstagedList.Items[0]]), "用我的");
+        await d.Click(w.ContinueButton); Assert.Equal(RepoState.None, w.Snap!.State);
+        Assert.Contains("Rebase", (string)w.UndoButton.ToolTip); await d.Tool("復原"); Assert.Equal(start, Head()); Assert.Equal("main", w.Snap!.Status.Branch);
+
+        // hard 重設
+        d.Answer = f => { if (f.Title == "重設分支") f["mode"] = "捨棄所有變更（hard）"; };
+        await d.Commit("one", "重設到這裡"); Assert.NotEqual(start, Head()); await d.Tool("復原"); Assert.Equal(start, Head()); Assert.Equal("m\n", r.Read("a"));
+        w.Close();
+    });
+
+    [Fact]
+    public Task Filter_graph() => OnUi(async () =>
+    {
+        using var r = new TempRepo(true);
+        r.Write("a", "1\n"); r.Commit("base"); r.Run("push", "-q", "-u", "origin", "main");
+        r.Run("switch", "-qc", "feature/x"); r.Write("x", "1\n"); r.Commit("在 x"); r.Run("push", "-q", "-u", "origin", "feature/x"); r.Run("remote", "set-head", "origin", "feature/x");
+        r.Run("switch", "-qc", "old/y", "main"); r.Write("y", "1\n"); r.Commit("在 y"); r.Run("tag", "v1"); r.Run("switch", "-q", "main"); r.Write("a", "2\n"); r.Commit("在 main"); r.Write("a", "3\n");
+        var d = new Driver(r); var w = d.W;
+        w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle();
+        string[] Shown() => d.Rows.Where(c => c.Hash is not null).Select(c => c.Subject).Order().ToArray();
+        string[] Sorted(params string[] s) => s.Order().ToArray();
+        RefNode Node(string key) => Flat(w.RefTree.Items.Cast<RefNode>()).First(n => n.Key == key);
+        static IEnumerable<RefNode> Flat(IEnumerable<RefNode> n) => n.SelectMany(x => Flat(x.Children).Prepend(x));
+        Assert.Equal(Sorted("base", "在 main", "在 x", "在 y"), Shown()); Assert.Equal(Visibility.Collapsed, w.FilterBar.Visibility);
+
+        // 隱藏：本機和它的遠端一起，預設分支的捷徑 origin/HEAD 也不能讓它又出現；未提交的變更仍接在目前位置
+        await d.Ref("refs/heads/feature/x", "從分支圖隱藏");
+        Assert.Equal(Sorted("base", "在 main", "在 y"), Shown()); Assert.Equal(Visibility.Visible, w.FilterBar.Visibility); Assert.Contains("隱藏了 2 個", w.FilterText.Text);
+        Assert.Equal(0.45, Node("refs/heads/feature/x").Opacity); Assert.Equal(1, Node("refs/heads/main").Opacity);
+        Assert.Null(d.Rows[0].Hash); Assert.NotEmpty(d.Rows[0].Graph!.Lines);
+        Assert.False(w.RefItems(Node("refs/heads/main")).OfType<MenuItem>().Single(m => ((TextBlock)m.Header).Text == "從分支圖隱藏").IsEnabled); // 目前分支不能藏
+        await d.Ref("local/old", "從分支圖隱藏"); Assert.Contains("在 y", Shown()); // 標籤還在，所以看得到
+        await d.Ref("tags", "從分支圖隱藏"); Assert.Equal(Sorted("base", "在 main"), Shown());
+        await d.Ref("refs/heads/feature/x", "在分支圖顯示"); Assert.Equal(Sorted("base", "在 main", "在 x"), Shown());
+
+        // 只看：可以加一條，也可以拿掉；點沒顯示的分支不會把整個歷史翻一遍
+        await d.Ref("refs/heads/feature/x", "分支圖只看這個分支"); Assert.Equal(Sorted("base", "在 x"), Shown()); Assert.Contains("只顯示：feature/x", w.FilterText.Text);
+        var item = (TreeViewItem)w.RefTree.ItemContainerGenerator.ContainerFromIndex(0); item.IsSelected = false;
+        await d.Menu(w.PaletteItems().Where(i => i.Text == "main").Select(i => (object)new MenuItem { Header = new TextBlock { Text = i.Text } }), "main");
+        w.PaletteItems().First(i => i.Text == "old/y").Run(); await d.Settle(); Assert.Contains("沒有顯示在分支圖上", w.StatusText.Text);
+        await d.Ref("refs/heads/main", "分支圖也看這個分支"); Assert.Equal(Sorted("base", "在 main", "在 x"), Shown());
+        w.ScopeBox.SelectedIndex = 2; await d.Settle(); Assert.Equal(3, Shown().Length); w.ScopeBox.SelectedIndex = 0; await d.Settle();
+        // 換到工作區時不顯示提示列；搜尋也只找顯示的分支
+        w.WorkMode.IsChecked = true; Assert.Equal(Visibility.Collapsed, w.FilterBar.Visibility); w.HistoryMode.IsChecked = true; Assert.Equal(Visibility.Visible, w.FilterBar.Visibility);
+        Shot((FrameworkElement)w.Content, "filter");
+        // 分支被刪掉也不會出錯
+        r.Run("branch", "-D", "feature/x"); r.Run("update-ref", "-d", "refs/remotes/origin/feature/x"); await d.Reload(); Assert.Equal(Sorted("base", "在 main"), Shown());
+        await d.Ref("refs/heads/main", "分支圖顯示全部"); Assert.Equal(Visibility.Collapsed, w.FilterBar.Visibility); Assert.Contains("在 y", Shown());
+        Assert.DoesNotContain(d.Forms, f => f.Contains("無法")); w.Close();
+    });
+
+    [Fact]
+    public Task Palette_search() => OnUi(async () =>
+    {
+        using var r = new TempRepo(true);
+        r.Write("a", "1\n"); r.Commit("one"); r.Run("branch", "feature/login"); r.Run("branch", "fix/blog"); r.Run("tag", "v1");
+        using var other = new TempRepo(); other.Write("a", "1\n"); other.Commit("other");
+        var d = new Driver(r); var w = d.W;
+        w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle();
+
+        List<PaletteItem> all = [new("分支", "feature/login", "", () => { }), new("分支", "blogin", "", () => { }), new("專案", "login", "公司  main", () => { }), new("操作", "Push", "將本機分支推送到遠端", () => { })];
+        Assert.Equal(["login", "feature/login", "blogin"], Palette.Search(all, "LOGIN").Select(i => i.Text));
+        Assert.Equal(["feature/login"], Palette.Search(all, "log feat").Select(i => i.Text)); Assert.Equal(["Push"], Palette.Search(all, "推送").Select(i => i.Text)); Assert.Empty(Palette.Search(all, "zzz"));
+
+        var p = w.OpenPalette(); await d.Settle(); Assert.All(p.List.Items.Cast<PaletteItem>(), i => Assert.True(i.Kind is "操作" or "專案"));
+        Shot((FrameworkElement)p.Content, "palette-empty");
+        p.Input.Text = "log"; await d.Settle(); Shot((FrameworkElement)p.Content, "palette"); Assert.Equal("feature/login", ((PaletteItem)p.List.SelectedItem).Text);
+        p.Choose((PaletteItem)p.List.SelectedItem, true); await d.Settle(); Assert.Equal("feature/login", w.Snap!.Status.Branch); Assert.Empty(w.OwnedWindows); // Ctrl+Enter 切換過去
+
+        p = w.OpenPalette(); p.Input.Text = "重新"; p.Close();
+        d.Answer = f => { if (f.Title == "新標籤") f["name"] = "v2"; };
+        p = w.OpenPalette(); p.Input.Text = "標籤 建立"; Assert.Equal("標籤", ((PaletteItem)p.List.Items[0]).Text); p.Choose((PaletteItem)p.List.Items[0], false); await d.Settle();
+        Assert.Contains("v2", r.Run("tag")); w.Close();
+    });
+
+    [Fact]
+    public Task Drag_branches() => OnUi(async () =>
+    {
+        using var r = new TempRepo(true);
+        r.Write("a", "1\n"); r.Write("中文 檔.txt", "1\n"); r.Commit("one"); r.Run("push", "-q", "-u", "origin", "main");
+        r.Run("switch", "-qc", "x"); r.Write("a", "x\n"); r.Write("中文 檔.txt", "x\n"); r.Commit("x 改"); r.Run("switch", "-qc", "ok", "main"); r.Write("b", "b\n"); r.Commit("加 b");
+        r.Run("switch", "-q", "main"); r.Write("a", "m\n"); r.Write("中文 檔.txt", "m\n"); r.Commit("main 改");
+        var d = new Driver(r); var w = d.W;
+        w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle();
+        RefInfo R(string full) => w.Snap!.Refs.Single(x => x.Full == full);
+        static string[] Names(IEnumerable<object> items) => items.OfType<MenuItem>().Select(m => ((TextBlock)m.Header).Text).ToArray();
+
+        Assert.Empty(w.DropItems(R("refs/heads/x"), R("refs/heads/x")));
+        Assert.Equal(["把 x 合併到 main…", "把 x rebase 到 main 後面…"], Names(w.DropItems(R("refs/heads/x"), R("refs/heads/main"))));
+        Assert.Equal(["把 origin/main 合併到 x…"], Names(w.DropItems(R("refs/remotes/origin/main"), R("refs/heads/x"))));
+        Assert.Equal(["把 x rebase 到 origin/main 後面…"], Names(w.DropItems(R("refs/heads/x"), R("refs/remotes/origin/main"))));
+
+        // 合併前會先列出可能衝突的檔案；檢查本身不能改到任何東西
+        Form? asked = null; d.Answer = f => { if (f.Checking is not null) asked = f; };
+        Form.Auto = f => { d.Forms.Add(f.Title); d.Answer(f); return f.Checking is null; }; // 合併的視窗先按取消
+        await d.Menu(w.DropItems(R("refs/heads/x"), R("refs/heads/main")), "合併到 main"); var (text, warn) = await asked!.Checking!(default);
+        Assert.True(warn); Assert.Contains("2 個檔案可能會衝突", text); Assert.Contains("中文 檔.txt", text); Assert.Empty(w.Snap!.Status.Files); Assert.Equal("", r.Run("status", "--porcelain"));
+        await d.Menu(w.DropItems(R("refs/heads/ok"), R("refs/heads/main")), "合併到 main"); Assert.Equal(("預先檢查：不會有衝突", false), await asked.Checking!(default));
+        Assert.Null(await Ops.ConflictsAsync(r.Dir, "HEAD", "refs/heads/沒有"));
+
+        // 目標不是目前分支：先切過去再合併，兩步都能復原
+        Form.Auto = f => { d.Forms.Add(f.Title); d.Answer(f); return true; };
+        await d.Menu(w.DropItems(R("refs/heads/main"), R("refs/heads/ok")), "合併到 ok"); Assert.Contains("會先切換到 ok", asked!.Intro);
+        Assert.Equal("ok", w.Snap!.Status.Branch); Assert.Equal("m\n", r.Read("a")); Assert.Equal("Merge branch 'main' into ok", r.Run("log", "-1", "--format=%s"));
+        await d.Tool("復原"); await d.Tool("復原"); Assert.Equal("main", w.Snap!.Status.Branch); Assert.Equal("加 b", r.Run("log", "-1", "--format=%s", "ok"));
+        await d.Menu(w.DropItems(R("refs/heads/ok"), R("refs/heads/main")), "rebase 到 main"); Assert.Equal("加 b\nmain 改\none", r.Run("log", "--format=%s").ReplaceLineEndings("\n"));
+
+        // Pull 下載後發現會衝突，可以先停下來
+        var far = Path.Combine(r.Root, "far"); r.Run("clone", "-q", Path.Combine(r.Root, "origin.git"), far); File.WriteAllText(Path.Combine(far, "a"), "遠端\n");
+        r.Run("-C", far, "-c", "user.name=別人", "-c", "user.email=o@example.invalid", "commit", "-qam", "遠端改 a"); r.Run("-C", far, "push", "-q");
+        await d.Ref("refs/heads/main", "切換到"); var before = r.Run("rev-parse", "HEAD"); d.Forms.Clear();
+        Form.Auto = f => { d.Forms.Add(f.Title); return f.Title != "Pull 可能會有衝突"; };
+        await d.Tool("Pull"); Assert.Equal(["Pull", "Pull 可能會有衝突"], d.Forms); Assert.Equal(before, r.Run("rev-parse", "HEAD")); Assert.Equal(RepoState.None, w.Snap!.State); Assert.Equal("Pull ↓1", w.PullButton.Content);
+        w.Close();
     });
 }

@@ -8,7 +8,7 @@
   </WindowChrome.WindowChrome>
   <Window.Resources>
     <HierarchicalDataTemplate DataType="{x:Type local:RefNode}" ItemsSource="{Binding Children}">
-      <DockPanel ToolTip="{Binding Tip}" Margin="0,1">
+      <DockPanel ToolTip="{Binding Tip}" Margin="0,1" Opacity="{Binding Opacity}">
         <TextBlock DockPanel.Dock="Right" Text="{Binding Badge}" Foreground="{StaticResource BadgeInk}" FontSize="11" FontWeight="SemiBold" Margin="8,0,4,0" VerticalAlignment="Center"/>
         <TextBlock Text="{Binding Title}" FontWeight="{Binding Weight}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
       </DockPanel>
@@ -218,11 +218,12 @@
               <Button x:Name="PushButton" Style="{StaticResource Tool}" Tag="&#xE74A;" Content="Push" Click="Push_Click" ToolTip="將本機分支推送到遠端"/>
               <Button Style="{StaticResource Tool}" Tag="&#xE895;" Content="Fetch" Click="Fetch_Click" ToolTip="取得所有遠端的最新狀態，不改動你的分支"/>
               <Border Width="1" Background="{StaticResource Line}" Margin="6,6"/>
+              <Button x:Name="UndoButton" Style="{StaticResource Tool}" Tag="&#xE7A7;" Content="復原" Click="Undo_Click" IsEnabled="False" ToolTipService.ShowOnDisabled="True"/>
               <Button Style="{StaticResource Tool}" Tag="&#xE710;" Content="新分支" Click="NewBranch_Click" ToolTip="從目前位置建立新分支"/>
               <Button Style="{StaticResource Tool}" Tag="&#xEA3C;" Content="合併" Click="Merge_Click" ToolTip="將其他分支合併到目前分支"/>
               <Button Style="{StaticResource Tool}" Tag="&#xE7B8;" Content="Stash" Click="Stash_Click" ToolTip="暫時收起未提交的變更"/>
               <Button Style="{StaticResource Tool}" Tag="&#xE8EC;" Content="標籤" Click="Tag_Click" ToolTip="在目前位置建立標籤"/>
-              <Button Style="{StaticResource DangerTool}" Tag="&#xE7A7;" Content="捨棄" Click="DiscardAll_Click" ToolTip="捨棄所有未提交的變更"/>
+              <Button Style="{StaticResource DangerTool}" Tag="&#xE74D;" Content="捨棄" Click="DiscardAll_Click" ToolTip="捨棄所有未提交的變更"/>
               <Border Width="1" Background="{StaticResource Line}" Margin="6,6"/>
               <Button Style="{StaticResource Tool}" Tag="&#xE774;" Content="網頁" Click="Web_Click" ToolTip="在瀏覽器開啟遠端專案"/>
               <Button Style="{StaticResource Tool}" Tag="&#xE838;" Content="資料夾" Click="Explorer_Click" ToolTip="在檔案總管開啟專案資料夾"/>
@@ -253,6 +254,7 @@
                 <TextBox x:Name="RefFilter" TextChanged="RefFilter_Changed" Tag="篩選分支與標籤" AutomationProperties.Name="篩選分支與標籤"/>
               </Border>
               <TreeView x:Name="RefTree" Background="Transparent" BorderThickness="0" Padding="2,4" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectedItemChanged="Ref_Selected" MouseDoubleClick="Ref_DoubleClick" PreviewMouseRightButtonDown="Ref_RightDown"
+                        AllowDrop="True" PreviewMouseLeftButtonDown="Ref_LeftDown" PreviewMouseMove="Ref_MouseMove" DragOver="Ref_DragOver" DragLeave="Ref_DragLeave" Drop="Ref_Drop"
                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.CacheLength="0" AutomationProperties.Name="分支與標籤">
                 <TreeView.ContextMenu><ContextMenu Opened="RefMenu_Opened"/></TreeView.ContextMenu>
                 <TreeView.ItemContainerStyle>
@@ -282,6 +284,12 @@
                     <TextBox x:Name="SearchBox" Width="170" FontSize="12" KeyDown="Search_KeyDown" Tag="搜尋，按 Enter" ToolTip="Ctrl+F" AutomationProperties.Name="搜尋 commit"/>
                     <Button x:Name="ClearSearch" Style="{StaticResource CompactButton}" Content="清除" Margin="4,0,0,0" Visibility="Collapsed" Click="ClearSearch_Click"/>
                   </StackPanel>
+                </DockPanel>
+              </Border>
+              <Border x:Name="FilterBar" DockPanel.Dock="Top" Background="{StaticResource WarningBg}" BorderBrush="{StaticResource WarningBorder}" BorderThickness="0,0,0,1" Padding="12,4,8,4" Visibility="Collapsed">
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Style="{StaticResource CompactButton}" Content="顯示全部" Click="ClearFilter_Click"/>
+                  <TextBlock x:Name="FilterText" FontSize="12.5" Foreground="{StaticResource WarningInk}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
               </Border>
               <Grid>

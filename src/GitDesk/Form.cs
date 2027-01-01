@@ -10,6 +10,8 @@ public sealed class Form(string title, string ok, string intro = "", bool danger
     sealed record Field(string Key, string Label, FrameworkElement Control, Func<object> Get, Action<object> Set);
     readonly List<Field> _fields = [];
     Func<Form, string?>? _check;
+    /// <summary>開啟後在背景檢查，完成後把結果顯示在按鈕上方。</summary>
+    internal Func<CancellationToken, Task<(string Text, bool Warn)>>? Checking { get; private set; }
     bool _hasOutput;
 
     /// <summary>自動化測試用來代替使用者填表；回傳 false 代表取消。</summary>
@@ -73,6 +75,8 @@ public sealed class Form(string title, string ok, string intro = "", bool danger
         _fields.Add(new(key, label, c, () => c.SelectedItem as string ?? "", v => c.SelectedItem = v));
         return this;
     }
+
+    public Form Note(Func<CancellationToken, Task<(string Text, bool Warn)>> check) { Checking = check; return this; }
 
     public Form Folder(string key, string label, string value = "")
     {
@@ -149,6 +153,27 @@ public sealed class Form(string title, string ok, string intro = "", bool danger
             body.Children.Add(f.Control);
         }
 
+        using var closed = new CancellationTokenSource();
+        if (Checking is not null)
+        {
+            var note = new TextBlock { Text = "正在檢查會不會衝突…", FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Foreground = Draw.Res("Muted") };
+            var noteBox = new Border { BorderThickness = new(1), BorderBrush = Brushes.Transparent, CornerRadius = new(4), Padding = new(0, 7, 0, 0), Margin = new(0, 8, 0, 0), Child = note };
+            body.Children.Add(noteBox);
+            noteBox.Loaded += async (_, _) =>
+            {
+                try
+                {
+                    var (text, warn) = await Checking(closed.Token);
+                    note.Text = text;
+                    if (text == "") noteBox.Visibility = Visibility.Collapsed;
+                    if (!warn) return;
+                    (noteBox.Background, noteBox.BorderBrush, note.Foreground, noteBox.Padding) = (Draw.Res("WarningBg"), Draw.Res("WarningBorder"), Draw.Res("WarningInk"), new(10, 7, 10, 7));
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception e) when (e is GitException or System.ComponentModel.Win32Exception) { noteBox.Visibility = Visibility.Collapsed; } // 只是提醒，查不出來不影響操作
+            };
+        }
+
         var error = new TextBlock { Foreground = Draw.Res("Danger"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
         var errorBox = new Border
         {
@@ -205,7 +230,8 @@ public sealed class Form(string title, string ok, string intro = "", bool danger
         else yes.IsCancel = true;
 
         w.Loaded += (_, _) => (_fields.Select(f => f.Control).OfType<TextBox>().FirstOrDefault(t => !t.IsReadOnly) as UIElement ?? (danger ? row.Children[^1] : yes)).Focus();
-        return w.ShowDialog() == true;
+        try { return w.ShowDialog() == true; }
+        finally { closed.Cancel(); }
     }
 
     public static bool Confirm(Window owner, string title, string text, string ok, bool danger = false) => new Form(title, ok, text, danger).Show(owner);
