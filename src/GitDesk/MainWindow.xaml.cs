@@ -98,21 +98,18 @@ public partial class MainWindow : Window
     static bool Expected(Exception e) => e is GitException or IOException or Win32Exception or UnauthorizedAccessException;
 
     /// <summary>事件處理都從這裡進來，錯誤統一顯示，不會讓程式關閉。</summary>
-    int _busyOps;
-    void SyncStatusSpinner() => StatusSpinner.Visibility = _busyOps > 0 ? Visibility.Visible : Visibility.Collapsed;
-
     void Fire(Func<Task> f) => Fire(null, f);
-    void Fire(object? sender, Func<Task> f)
+    /// <param name="sender">按下的按鈕，做完之前會轉圈。</param>
+    /// <param name="quiet">不是使用者要求的背景工作，狀態列不轉圈。</param>
+    void Fire(object? sender, Func<Task> f, bool quiet = false)
     {
         async Task Guard()
         {
-            using var _ = Busy.Enter(sender as DependencyObject);
-            _busyOps++;
-            SyncStatusSpinner();
+            using var button = Busy.Enter(sender as DependencyObject);
+            using var status = Busy.Enter(quiet ? null : StatusSpinner);
             try { await f(); }
             catch (OperationCanceledException) { }
             catch (Exception e) when (Expected(e)) { ShowError("無法完成", e.Message); }
-            finally { _busyOps = Math.Max(0, _busyOps - 1); SyncStatusSpinner(); }
         }
         // f 可能在同步的部分就改了 Loading，兩個都要等
         var g = Guard();
@@ -485,15 +482,15 @@ public partial class MainWindow : Window
     }
 
     /// <summary>切回視窗時，只有 repo 真的變了才重新載入。</summary>
-    void CheckForChanges(bool now = false)
+    internal void CheckForChanges(bool now = false)
     {
         if (_repo is not { } repo || _snap is not { } snap || _op is not null || !now && (!Loading.IsCompleted || DateTime.UtcNow - _lastCheck < TimeSpan.FromSeconds(2))) return;
         _lastCheck = DateTime.UtcNow;
-        Fire(async () =>
+        Fire(null, async () =>
         {
             var fresh = await Git.SnapshotAsync(repo.Path, _repoCts.Token);
             if (_repo == repo && _op is null && fresh.Signature != snap.Signature) await ReloadAsync();
-        });
+        }, quiet: true);
     }
 
     void ShowHeader(Snapshot s)
@@ -537,8 +534,7 @@ public partial class MainWindow : Window
         if (dir is null) return false;
         using var cts = new CancellationTokenSource();
         _op = cts;
-        _busyOps++;
-        SyncStatusSpinner();
+        using var busy = Busy.Enter(StatusSpinner);
         StatusText.Text = title + "…";
         OpProgress.Visibility = Visibility.Visible; OpProgress.IsIndeterminate = true;
         // 只有連線操作能取消：本機操作中途停掉可能留下做一半的狀態
@@ -564,8 +560,6 @@ public partial class MainWindow : Window
         finally
         {
             _op = null;
-            _busyOps = Math.Max(0, _busyOps - 1);
-            SyncStatusSpinner();
             OpProgress.IsIndeterminate = false; OpProgress.Visibility = CancelOp.Visibility = Visibility.Collapsed;
             Toolbar.IsEnabled = CommitButton.IsEnabled = true;
         }

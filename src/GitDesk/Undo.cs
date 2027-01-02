@@ -11,7 +11,7 @@ public static class Undo
 
     /// <summary>會移動分支或 HEAD 的指令；其他的（暫存、stash、推送）不記錄。</summary>
     public static bool Tracks(string[] args) => args[0] is "commit" or "merge" or "rebase" or "cherry-pick" or "revert" or "am" or "switch" or "branch"
-        || args[0] == "reset" && !args.Contains(Git.FromStdin[0]);
+        || args[0] == "reset" && !args.Contains(Git.FromStdin[0]) || args is ["fetch", ".", ..];
 
     /// <param name="finishing">這一步是在完成進行中的合併或 rebase。</param>
     public static UndoStep? From(string title, string[] command, Snapshot before, Snapshot after, bool finishing, string? message = null)
@@ -47,6 +47,7 @@ public static class Undo
             return Make($"{target}。未提交的變更會保留；如果會被蓋掉，git 會停下來，不動任何檔案。", true, ["reset", "--keep", "-q", head]);
         }
 
+        if (moved is [var other] && added.Count + gone.Count == 0) return Make($"{other} 回到 {old[other].Commit[..8]}。", false, ["branch", "-f", "--no-track", other, old[other].Commit]);
         if (moved.Count > 0) return null;
         if (added is [var one] && gone.Count == 0) return Make($"刪除剛建立的分支 {one}。", false, ["branch", "-D", one]);
         if (gone is [var lost] && added.Count == 0)

@@ -17,6 +17,7 @@ public sealed class UiTests
         var t = new Thread(() =>
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            App.Testing = true;
             new App { ShutdownMode = ShutdownMode.OnExplicitShutdown }.InitializeComponent();
             ready.SetResult(Dispatcher.CurrentDispatcher);
             Dispatcher.Run();
@@ -39,6 +40,7 @@ public sealed class UiTests
             Form.Auto = f => { Forms.Add(f.Title); Answer(f); return true; };
             W = new MainWindow(s) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
             W.Show();
+            CommandManager.InvalidateRequerySuggested(); // 平常視窗取得焦點就會更新按鈕能不能按，測試的視窗不搶焦點
         }
         public async Task Settle()
         {
@@ -58,7 +60,8 @@ public sealed class UiTests
             Assert.True(i.IsEnabled, text + " 是停用的");
             i.RaiseEvent(new(MenuItem.ClickEvent)); await Settle();
         }
-        public Task Ref(string full, string menu) => Menu(W.RefItems(All(W.RefTree.Items.Cast<RefNode>()).First(n => n.Key == full)), menu);
+        public IEnumerable<object> RefMenu(string full) => W.RefItems(All(W.RefTree.Items.Cast<RefNode>()).First(n => n.Key == full));
+        public Task Ref(string full, string menu) => Menu(RefMenu(full), menu);
         static IEnumerable<RefNode> All(IEnumerable<RefNode> n) => n.SelectMany(x => All(x.Children).Prepend(x));
         public List<CommitRow> Rows => W.CommitList.Items.Cast<CommitRow>().ToList();
         public Task Commit(string subject, string menu) => Menu(W.CommitItems([Rows.First(c => c.Subject == subject)]), menu);
@@ -436,6 +439,124 @@ public sealed class UiTests
         w.Close();
     });
 
+    /// <summary>遠端有 main、dev；另有一個別人的 clone 可以推新的 commit。</summary>
+    static (TempRepo Repo, Action<string, string, string> Far) WithTeammate()
+    {
+        var r = new TempRepo(true);
+        r.Write("a", "1\n"); r.Commit("one"); r.Run("push", "-q", "-u", "origin", "main");
+        r.Run("switch", "-qc", "dev"); r.Run("push", "-q", "-u", "origin", "dev"); r.Run("branch", "--no-track", "solo"); r.Run("switch", "-q", "main");
+        var far = Path.Combine(r.Root, "far"); r.Run("clone", "-q", Path.Combine(r.Root, "origin.git"), far);
+        return (r, (branch, file, text) =>
+        {
+            r.Run("-C", far, "switch", "-q", branch); r.Run("-C", far, "pull", "-q"); File.WriteAllText(Path.Combine(far, file), text); r.Run("-C", far, "add", "-A");
+            r.Run("-C", far, "-c", "user.name=別人", "-c", "user.email=o@example.invalid", "commit", "-qm", $"遠端 {branch} {file}"); r.Run("-C", far, "push", "-q");
+        });
+    }
+    const string FetchPull = "Fetch 並 Pull";
+
+    [Fact]
+    public Task Fetch_and_pull() => OnUi(async () =>
+    {
+        var (r, far) = WithTeammate(); using var _ = r;
+        var d = new Driver(r); var w = d.W; string At(string rev) => r.Run("rev-parse", rev);
+        w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle();
+
+        // 目前分支：畫面還不知道遠端有新的，按一次就更新，不跳視窗；沒提交的變更留著
+        far("main", "b", "b\n"); r.Write("note", "還沒提交\n"); await d.Reload(); Assert.Equal("Pull", w.PullButton.Content); d.Forms.Clear(); var start = At("main");
+        await d.Ref("refs/heads/main", FetchPull);
+        Assert.Empty(d.Forms); Assert.True(File.Exists(r.Full("b"))); Assert.Equal(At("origin/main"), At("main")); Assert.Equal("還沒提交\n", r.Read("note")); Assert.Contains("1 筆", w.StatusText.Text);
+        await d.Ref("refs/heads/main", FetchPull); Assert.Contains("已經是最新", w.StatusText.Text);
+        await d.Tool("復原"); Assert.Equal(start, At("main")); Assert.Equal("還沒提交\n", r.Read("note")); await d.Ref("refs/heads/main", FetchPull); File.Delete(r.Full("note"));
+
+        // 兩邊都有新的：照 pull.rebase 決定合併或接在後面
+        far("main", "e", "e\n"); r.Write("f", "f\n"); r.Commit("本機加 f"); await d.Reload(); d.Forms.Clear();
+        await d.Ref("refs/heads/main", FetchPull); Assert.Empty(d.Forms); Assert.Equal(3, r.Run("rev-list", "--parents", "-1", "HEAD").Split(' ').Length); Assert.StartsWith("Merge branch 'main' of", r.Run("log", "-1", "--format=%s"));
+        await d.Tool("復原"); r.Run("config", "pull.rebase", "true"); await d.Ref("refs/heads/main", FetchPull);
+        Assert.Equal("本機加 f\n遠端 main e", r.Run("log", "-2", "--format=%s").ReplaceLineEndings("\n")); r.Run("config", "--unset", "pull.rebase");
+
+        // 會衝突的先問，按取消就只下載
+        far("main", "a", "遠端\n"); r.Write("a", "本機\n"); r.Commit("本機改 a"); await d.Reload(); var mine = At("main"); d.Forms.Clear();
+        Form.Auto = f => { d.Forms.Add(f.Title); return false; };
+        await d.Ref("refs/heads/main", FetchPull); Assert.Equal(["Pull 可能會有衝突"], d.Forms); Assert.Equal(mine, At("main")); Assert.Equal(RepoState.None, w.Snap!.State);
+
+        w.Close();
+    });
+
+    [Fact]
+    public Task Fetch_other_branch() => OnUi(async () =>
+    {
+        var (r, far) = WithTeammate(); using var _ = r;
+        var d = new Driver(r); var w = d.W; string At(string rev) => r.Run("rev-parse", rev);
+        w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle();
+        MenuItem Entry(string full) => d.RefMenu(full).OfType<MenuItem>().Single(m => ((TextBlock)m.Header).Text.StartsWith(FetchPull));
+
+        // 沒有追蹤分支的不能按
+        Assert.False(Entry("refs/heads/solo").IsEnabled); Assert.True(Entry("refs/heads/main").IsEnabled);
+
+        // 不是目前分支：不切換，直接快轉；之前的步驟照樣可以復原
+        far("dev", "c", "c\n"); await d.Reload(); var dev = At("dev"); d.Forms.Clear();
+        await d.Ref("refs/heads/dev", FetchPull);
+        Assert.Empty(d.Forms); Assert.Equal(At("origin/dev"), At("dev")); Assert.NotEqual(dev, At("dev")); Assert.Equal("main", w.Snap!.Status.Branch); Assert.False(File.Exists(r.Full("c"))); Assert.Empty(w.Snap!.Status.Files);
+        await d.Tool("復原"); Assert.Equal(dev, At("dev")); Assert.Equal("origin/dev", r.Run("rev-parse", "--abbrev-ref", "dev@{u}"));
+
+        // 不是目前分支而且兩邊都有新的 commit：只下載，說明原因，分支不動
+        r.Run("switch", "-q", "dev"); r.Write("mine", "m\n"); r.Commit("只在本機 dev"); r.Run("switch", "-q", "main"); await d.Reload(); dev = At("dev"); d.Forms.Clear();
+        await d.Ref("refs/heads/dev", FetchPull); Assert.Equal([FetchPull], d.Forms); Assert.Equal(dev, At("dev")); Assert.Equal("main", w.Snap!.Status.Branch);
+
+        // 在另一個 worktree 使用中的分支：git 會拒絕，要說得出原因
+        var tree = Path.Combine(r.Root, "tree"); r.Run("branch", "-f", "dev", "origin/dev~1"); r.Run("worktree", "add", "-q", tree, "dev"); await d.Reload(); dev = At("dev"); string intro = "";
+        d.Answer = f => intro = f.Intro; d.Forms.Clear(); await d.Ref("refs/heads/dev", FetchPull); d.Answer = _ => { };
+        Assert.Contains(FetchPull + "失敗", d.Forms); Assert.Contains("worktree", intro); Assert.Equal(dev, At("dev"));
+
+        w.Close();
+    });
+
+    /// <summary>下載途中切到別的專案：合併不能做到別的專案上。</summary>
+    [Fact]
+    public Task Pull_stays_in_its_project() => OnUi(async () =>
+    {
+        var (r, far) = WithTeammate(); using var _ = r;
+        var other = Path.Combine(r.Root, "other"); r.Run("clone", "-q", Path.Combine(r.Root, "origin.git"), other);
+        far("main", "b", "b\n"); r.Run("-C", other, "fetch", "-q", "origin", "main"); // 另一個專案也有下載好、還沒合併的
+        var s = Settings.InMemory(); s.Add(r.Dir); s.Add(other); var d = new Driver(r, s); var w = d.W;
+        RepoItem Repo(string path) => w.RepoList.Items.Cast<RepoItem>().Single(x => x.Path == path);
+        string here = r.Run("rev-parse", "HEAD"), there = r.Run("-C", other, "rev-parse", "HEAD");
+        foreach (var go in new Action[] { () => w.PullButton.RaiseEvent(new(ButtonBase.ClickEvent)), () => d.RefMenu("refs/heads/main").OfType<MenuItem>().Single(m => ((TextBlock)m.Header).Text == FetchPull).RaiseEvent(new(MenuItem.ClickEvent)) })
+        {
+            w.OpenRepo(Repo(r.Dir), true); await d.Settle();
+            go(); while (w.Toolbar.IsEnabled) await Task.Delay(5); // 開始下載了
+            w.OpenRepo(Repo(other), true);
+            while (!w.Toolbar.IsEnabled) await Task.Delay(20);
+            await Task.Delay(1500); await d.Settle(); // 留時間給可能誤跑的第二步
+            Assert.Equal(there, r.Run("-C", other, "rev-parse", "HEAD")); Assert.Equal(here, r.Run("rev-parse", "HEAD"));
+        }
+        w.Close();
+    });
+
+    /// <summary>真的在做事才轉圈；等使用者輸入、背景確認都不轉。</summary>
+    [Fact]
+    public Task Busy_indicator() => OnUi(async () =>
+    {
+        using var r = new TempRepo(true); r.Write("a", "1\n"); r.Commit("one"); r.Run("push", "-q", "-u", "origin", "main"); r.Write("a", "2\n"); r.Commit("two");
+        var d = new Driver(r); var w = d.W; var fetch = w.Toolbar.Children.OfType<Button>().First(b => (string)b.Content == "Fetch");
+        (bool Status, bool Push, bool Fetch) On() => (w.StatusSpinner.IsVisible, Busy.GetActive(w.PushButton), Busy.GetActive(fetch));
+        w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle(); Assert.Equal((false, false, false), On());
+
+        fetch.RaiseEvent(new(ButtonBase.ClickEvent)); await Task.Delay(1); Assert.Equal((true, false, true), On()); Shot((FrameworkElement)w.Content, "busy"); await d.Settle(); Assert.Equal((false, false, false), On());
+
+        Form.Auto = null; (bool, bool, bool)? asking = null;
+        var closing = w.Dispatcher.InvokeAsync(async () =>
+        {
+            while (w.OwnedWindows.Count == 0 || !w.OwnedWindows[0].IsLoaded) await Task.Delay(20);
+            await Task.Delay(100); asking = On(); w.OwnedWindows[0].Close();
+        }, DispatcherPriority.Background).Task.Unwrap();
+        await d.Tool("Push"); await closing; Assert.Equal((false, false, false), asking); Assert.Equal((false, false, false), On());
+
+        await Task.Delay(2100); var flashed = false; w.StatusSpinner.IsVisibleChanged += (_, _) => flashed = true;
+        w.CheckForChanges(); Assert.False(w.Loading.IsCompleted); await d.Settle(); Assert.False(flashed);
+        w.Close();
+    });
+
     [Fact]
     public Task Sidebar_toggles() => OnUi(async () =>
     {
@@ -455,6 +576,7 @@ public sealed class UiTests
 
         var again = new MainWindow(s) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; // 下次啟動還是收起來的
         again.Show(); await again.Loading; Assert.False(again.RepoList.IsVisible);
+        for (Task? t = null; t != again.Loading || !again.RepoSummary.Text.Contains("個專案，"); await Task.Delay(20)) await (t = again.Loading); // 背景的 git 還沒結束，暫存資料夾會刪不掉
         again.ToggleSidebar(); await again.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle); Assert.True(again.RepoList.IsVisible); Assert.Equal(242, again.RepoColumn.ActualWidth, 1.0); again.Close();
 
         s.HideRepos = true; w.PaletteItems().Single(i => i.Text == "展開專案清單").Run(); await d.Settle(); // Ctrl+P 也找得到

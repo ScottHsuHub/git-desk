@@ -4,9 +4,13 @@ namespace GitDesk;
 
 public partial class App : Application
 {
+    /// <summary>測試自己開視窗。正式的啟動流程會用使用者的設定檔，還會掃描真的專案，測試不能走那段。</summary>
+    internal static bool Testing;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (Testing) return;
         bool bench = e.Args is ["--bench", ..];
         MainWindow w;
         try { Git.EnsureFound(); w = new MainWindow(Settings.Load(readOnly: bench)); }

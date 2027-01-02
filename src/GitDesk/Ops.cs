@@ -107,6 +107,7 @@ public static class Ops
             ("is not fully merged", "這個分支有還沒合併的 commit。"),
             ("already exists", "已經有同名的項目。"),
             ("already used by worktree", "這個分支已經在另一個 worktree 使用中。"),
+            ("refusing to fetch into branch", "這個分支已經在另一個 worktree 使用中，請到那個 worktree 更新。"),
             ("already checked out", "這個分支已經在另一個 worktree 使用中。"),
             ("Authentication failed", "登入失敗，請確認帳號權限或重新登入。"),
             ("could not read Username", "需要登入，但沒有可用的帳密。請先在終端機對這個專案執行一次 git fetch 完成登入。"),

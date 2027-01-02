@@ -32,7 +32,7 @@ public partial class MainWindow
         if (CurrentBranch is not { } b) { StatusText.Text = "目前不在分支上，無法 Pull"; return; }
         if (_snap!.Remotes.Count == 0) { await EditRemoteAsync(null); return; }
         var up = RemoteOf(b.Upstream);
-        bool rebase = await Git.TryAsync(_repo!.Path, default, "config", "--get", "pull.rebase") is "true" or "merges" or "interactive";
+        bool rebase = await PullRebasesAsync();
         string[] modes = ["合併遠端的變更（merge）", "把我的 commit 接到後面（rebase）", "只快轉，有分岔就停（ff-only）"];
         var f = new Form("Pull", "Pull", $"把遠端的變更拿到 {b.Name}。")
             .Choice("remote", "遠端", _snap.Remotes.Select(r => r.Name), up?.Remote ?? "origin")
@@ -40,11 +40,8 @@ public partial class MainWindow
             .Choice("mode", "方式", modes, modes[rebase ? 1 : 0]).Validate(x => BadName(x["branch"]));
         if (!f.Show(this)) return;
         // 分成兩步：下載可以取消，合併不行
-        if (!await Do("Pull：下載", [["fetch", "--progress", f["remote"], "refs/heads/" + f["branch"]]], net: true)) return;
-        int mode = Array.IndexOf(modes, f["mode"]);
-        if (mode != 2 && await Ops.ConflictsAsync(_repo!.Path, "HEAD", "FETCH_HEAD") is { Count: > 0 } files
-            && !Form.Confirm(this, "Pull 可能會有衝突", $"遠端的變更已經下載，還沒合併。這 {files.Count:N0} 個檔案可能會衝突：\n{Names(files)}", "仍要合併")) { StatusText.Text = "已下載，還沒合併"; return; }
-        await Do("Pull", [mode switch { 1 => ["rebase", "FETCH_HEAD"], 2 => ["merge", "--ff-only", "FETCH_HEAD"], _ => ["merge", "--no-edit", "--ff", "FETCH_HEAD"] }]);
+        var repo = _repo!;
+        if (await Do("Pull：下載", [["fetch", "--progress", f["remote"], "refs/heads/" + f["branch"]]], net: true)) await MergeFetchedAsync(repo, "Pull", Array.IndexOf(modes, f["mode"]));
     });
 
     void Push_Click(object s, RoutedEventArgs e) => Fire(s, () => PushAsync(CurrentBranch));
@@ -71,6 +68,44 @@ public partial class MainWindow
         if (f.On("force")) a.Add($"--force-with-lease=refs/heads/{f["branch"]}" + (_snap.Refs.Find(r => r.Full == "refs/remotes/" + target) is { } t ? ":" + t.Commit : ""));
         a.AddRange([f["remote"], $"{b.Full}:refs/heads/{f["branch"]}"]);
         await Do("Push", [[.. a]], net: true);
+    }
+
+    async Task<bool> PullRebasesAsync() => await Git.TryAsync(_repo!.Path, default, "config", "--get", "pull.rebase") is "true" or "merges" or "interactive";
+
+    /// <summary>把剛下載的 (FETCH_HEAD) 併進目前分支。等下載時可能已經切到別的專案，那就停在下載完，不能合併到別的專案上。</summary>
+    async Task<bool> MergeFetchedAsync(RepoItem repo, string title, int mode)
+    {
+        var files = mode == 2 || repo != _repo ? null : await Ops.ConflictsAsync(repo.Path, "HEAD", "FETCH_HEAD");
+        if (LeftDuringFetch(repo)) return false;
+        if (files is { Count: > 0 } && !Form.Confirm(this, "Pull 可能會有衝突", $"遠端的變更已經下載，還沒合併。這 {files.Count:N0} 個檔案可能會衝突：\n{Names(files)}", "仍要合併")) { StatusText.Text = "已下載，還沒合併"; return false; }
+        return await Do(title, [mode switch { 1 => ["rebase", "FETCH_HEAD"], 2 => ["merge", "--ff-only", "FETCH_HEAD"], _ => ["merge", "--no-edit", "--ff", "FETCH_HEAD"] }]);
+    }
+
+    bool LeftDuringFetch(RepoItem repo)
+    {
+        if (repo == _repo) return false;
+        StatusText.Text = $"{repo.Name} 已下載，還沒合併，因為你切到別的專案了";
+        return true;
+    }
+
+    /// <summary>一次做完，不問設定：目前分支照 pull.rebase 合併或 rebase；其他分支不切換，只快轉。</summary>
+    async Task FetchPullAsync(RefInfo b)
+    {
+        const string title = "Fetch 並 Pull";
+        if (RemoteOf(b.Upstream) is not { } up) return;
+        var repo = _repo!;
+        if (!await Do(title + "：下載", [["fetch", "--progress", up.Remote]], net: true) || LeftDuringFetch(repo)) return;
+        var from = $"{up.Remote}/{up.Branch}";
+        if (_snap?.Refs.Find(r => r.Full == b.Full) is not { Gone: false } now) { StatusText.Text = $"已下載，但是找不到 {from}，可能已經從遠端刪除"; return; }
+        if (now.Behind == 0) { StatusText.Text = $"{b.Name} 已經是最新"; return; }
+        if (!now.Current && now.Ahead > 0)
+        {
+            Form.Confirm(this, title, $"遠端的變更已經下載，{b.Name} 還沒有更新。\n{b.Name} 有 {now.Ahead:N0} 筆 {from} 沒有的 commit，不能直接快轉。請先切換到 {b.Name}，再做一次。", "關閉");
+            return;
+        }
+        // 用 fetch 更新沒切換過去的分支：只接受快轉，在別的 worktree 使用中也會拒絕
+        if (now.Current ? await MergeFetchedAsync(repo, title, await PullRebasesAsync() ? 1 : 0) : await Do(title, [["fetch", ".", $"{b.Upstream}:{b.Full}"]]))
+            if (repo == _repo) StatusText.Text = $"{b.Name} 已更新，拿到 {now.Behind:N0} 筆 commit";
     }
 
     async Task EditRemoteAsync(RemoteInfo? r)
@@ -280,6 +315,8 @@ public partial class MainWindow
                 list.Add(Act("從這裡建立分支…", () => NewBranchAsync(r.Full, r.Name)));
                 if (r.Kind == RefKind.Local)
                 {
+                    bool tracked = !r.Gone && RemoteOf(r.Upstream) is not null;
+                    list.Add(Act(tracked ? "Fetch 並 Pull" : "Fetch 並 Pull（沒有追蹤分支）", () => FetchPullAsync(r), tracked));
                     list.Add(Act("Push…", () => PushAsync(r)));
                     list.Add(Act("建立合併請求（MR）…", () => OpenMergeRequest(r)));
                     list.Add(Act("重新命名…", () => RenameBranchAsync(r)));

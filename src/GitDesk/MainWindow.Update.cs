@@ -10,7 +10,7 @@ public partial class MainWindow
     internal void StartUpdateCheck()
     {
         if (Updater.InstallDir is not { } dir) return;
-        Fire(async () => { await Task.Run(Updater.CleanUp); });
+        Fire(null, () => Task.Run(Updater.CleanUp), quiet: true);
         _ = CheckUpdateAsync(false, dir);
     }
 
