@@ -284,6 +284,7 @@
           <DockPanel Margin="10,5">
             <Button DockPanel.Dock="Right" Style="{StaticResource CompactButton}" Content="操作紀錄" Click="ToggleLog_Click"/>
             <Button x:Name="CancelOp" DockPanel.Dock="Right" Style="{StaticResource CompactDangerButton}" Content="取消" Margin="0,0,8,0" Visibility="Collapsed" Click="CancelOp_Click"/>
+            <local:Spinner x:Name="StatusSpinner" DockPanel.Dock="Left" Width="13" Height="13" Foreground="{StaticResource Accent}" Visibility="Collapsed" Margin="0,0,8,0" VerticalAlignment="Center"/>
             <ProgressBar x:Name="OpProgress" DockPanel.Dock="Left" Width="96" Height="6" IsIndeterminate="False" Visibility="Collapsed" Margin="0,0,10,0" VerticalAlignment="Center"/>
             <TextBlock x:Name="StatusText" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>
           </DockPanel>

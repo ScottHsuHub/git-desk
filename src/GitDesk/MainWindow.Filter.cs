@@ -65,5 +65,5 @@ public partial class MainWindow
             : $"分支圖隱藏了 {_snap.Refs.Count(r => !Shown(r.Full))} 個分支或標籤";
         FilterBar.ToolTip = string.Join("\n", (names.Count > 0 ? names : Hidden.Select(RefFilterList.Short)).Take(30));
     }
-    void ClearFilter_Click(object s, RoutedEventArgs e) => Fire(() => SetFilterAsync([], []));
+    void ClearFilter_Click(object s, RoutedEventArgs e) => Fire(s, () => SetFilterAsync([], []));
 }

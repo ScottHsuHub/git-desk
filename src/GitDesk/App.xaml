@@ -317,7 +317,10 @@
           <ControlTemplate TargetType="Button">
             <Border x:Name="B" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <local:Spinner x:Name="Spin" Width="13" Height="13" Margin="0,0,6,0" Foreground="{StaticResource Accent}" Visibility="Collapsed"/>
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </StackPanel>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
@@ -333,6 +336,7 @@
               <Trigger Property="IsDefault" Value="True">
                 <Setter TargetName="B" Property="Background" Value="{StaticResource Accent}"/>
                 <Setter TargetName="B" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                <Setter TargetName="Spin" Property="Foreground" Value="{StaticResource OnAccent}"/>
                 <Setter Property="Foreground" Value="{StaticResource OnAccent}"/>
                 <Setter Property="FontWeight" Value="SemiBold"/>
               </Trigger>
@@ -352,7 +356,17 @@
                 <Setter TargetName="B" Property="Background" Value="{StaticResource AccentPressed}"/>
                 <Setter TargetName="B" Property="BorderBrush" Value="{StaticResource AccentPressed}"/>
               </MultiTrigger>
+              <Trigger Property="local:Busy.Active" Value="True">
+                <Setter TargetName="Spin" Property="Visibility" Value="Visible"/>
+              </Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="IsEnabled" Value="False"/>
+                  <Condition Property="local:Busy.Active" Value="True"/>
+                </MultiTrigger.Conditions>
+                <Setter Property="Opacity" Value="0.88"/>
+              </MultiTrigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -369,7 +383,10 @@
           <ControlTemplate TargetType="Button">
             <Border x:Name="B" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <local:Spinner x:Name="Spin" Width="13" Height="13" Margin="0,0,6,0" Foreground="{StaticResource OnAccent}" Visibility="Collapsed"/>
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </StackPanel>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
@@ -383,7 +400,17 @@
               <Trigger Property="IsKeyboardFocused" Value="True">
                 <Setter TargetName="B" Property="BorderBrush" Value="{StaticResource Ink}"/>
               </Trigger>
+              <Trigger Property="local:Busy.Active" Value="True">
+                <Setter TargetName="Spin" Property="Visibility" Value="Visible"/>
+              </Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="IsEnabled" Value="False"/>
+                  <Condition Property="local:Busy.Active" Value="True"/>
+                </MultiTrigger.Conditions>
+                <Setter Property="Opacity" Value="0.88"/>
+              </MultiTrigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -401,7 +428,10 @@
           <ControlTemplate TargetType="Button">
             <Border x:Name="B" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <local:Spinner x:Name="Spin" Width="13" Height="13" Margin="0,0,6,0" Foreground="{StaticResource Danger}" Visibility="Collapsed"/>
+                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </StackPanel>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
@@ -415,7 +445,17 @@
               <Trigger Property="IsKeyboardFocused" Value="True">
                 <Setter TargetName="B" Property="BorderBrush" Value="{StaticResource Danger}"/>
               </Trigger>
+              <Trigger Property="local:Busy.Active" Value="True">
+                <Setter TargetName="Spin" Property="Visibility" Value="Visible"/>
+              </Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="IsEnabled" Value="False"/>
+                  <Condition Property="local:Busy.Active" Value="True"/>
+                </MultiTrigger.Conditions>
+                <Setter Property="Opacity" Value="0.88"/>
+              </MultiTrigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -525,7 +565,10 @@
           <ControlTemplate TargetType="Button">
             <Border x:Name="B" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="4" Padding="8,5" SnapsToDevicePixels="True">
               <StackPanel>
-                <TextBlock Text="{TemplateBinding Tag}" FontFamily="{StaticResource Icons}" FontSize="15" HorizontalAlignment="Center" Foreground="{StaticResource Accent}"/>
+                <Grid Height="18" HorizontalAlignment="Center">
+                  <TextBlock x:Name="Glyph" Text="{TemplateBinding Tag}" FontFamily="{StaticResource Icons}" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource Accent}"/>
+                  <local:Spinner x:Name="Spin" Width="15" Height="15" Foreground="{StaticResource Accent}" Visibility="Collapsed"/>
+                </Grid>
                 <ContentPresenter HorizontalAlignment="Center" Margin="0,3,0,0"/>
               </StackPanel>
             </Border>
@@ -533,7 +576,18 @@
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{StaticResource ControlHover}"/></Trigger>
               <Trigger Property="IsPressed" Value="True"><Setter TargetName="B" Property="Background" Value="{StaticResource ControlPressed}"/></Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
+              <Trigger Property="local:Busy.Active" Value="True">
+                <Setter TargetName="Glyph" Property="Visibility" Value="Collapsed"/>
+                <Setter TargetName="Spin" Property="Visibility" Value="Visible"/>
+              </Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="IsEnabled" Value="False"/>
+                  <Condition Property="local:Busy.Active" Value="True"/>
+                </MultiTrigger.Conditions>
+                <Setter Property="Opacity" Value="0.9"/>
+              </MultiTrigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -546,7 +600,10 @@
           <ControlTemplate TargetType="Button">
             <Border x:Name="B" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="4" Padding="8,5" SnapsToDevicePixels="True">
               <StackPanel>
-                <TextBlock Text="{TemplateBinding Tag}" FontFamily="{StaticResource Icons}" FontSize="15" HorizontalAlignment="Center" Foreground="{StaticResource Danger}"/>
+                <Grid Height="18" HorizontalAlignment="Center">
+                  <TextBlock x:Name="Glyph" Text="{TemplateBinding Tag}" FontFamily="{StaticResource Icons}" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource Danger}"/>
+                  <local:Spinner x:Name="Spin" Width="15" Height="15" Foreground="{StaticResource Danger}" Visibility="Collapsed"/>
+                </Grid>
                 <ContentPresenter HorizontalAlignment="Center" Margin="0,3,0,0"/>
               </StackPanel>
             </Border>
@@ -554,7 +611,18 @@
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{StaticResource DangerSoft}"/></Trigger>
               <Trigger Property="IsPressed" Value="True"><Setter TargetName="B" Property="Background" Value="{StaticResource DangerSoftHover}"/></Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{StaticResource Danger}"/></Trigger>
+              <Trigger Property="local:Busy.Active" Value="True">
+                <Setter TargetName="Glyph" Property="Visibility" Value="Collapsed"/>
+                <Setter TargetName="Spin" Property="Visibility" Value="Visible"/>
+              </Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+              <MultiTrigger>
+                <MultiTrigger.Conditions>
+                  <Condition Property="IsEnabled" Value="False"/>
+                  <Condition Property="local:Busy.Active" Value="True"/>
+                </MultiTrigger.Conditions>
+                <Setter Property="Opacity" Value="0.9"/>
+              </MultiTrigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>

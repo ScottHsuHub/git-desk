@@ -1,12 +1,165 @@
 using System.Collections.ObjectModel;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace GitDesk;
+
+/// <summary>輕量向量旋轉圈：僅在可見時才啟動共用的計時器，閒置或捲動清單時零負擔。</summary>
+public sealed class Spinner : FrameworkElement
+{
+    public static readonly DependencyProperty ForegroundProperty = TextElement.ForegroundProperty.AddOwner(
+        typeof(Spinner), new FrameworkPropertyMetadata(Brushes.Gray, FrameworkPropertyMetadataOptions.Inherits | FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public Brush Foreground
+    {
+        get => (Brush)GetValue(ForegroundProperty);
+        set => SetValue(ForegroundProperty, value);
+    }
+
+    static readonly HashSet<Spinner> Active = [];
+    static DispatcherTimer? _timer;
+    static double _angle;
+
+    double _cachedSize;
+    Brush? _cachedBrush;
+    Pen? _trackPen, _arcPen;
+    StreamGeometry? _arcGeo;
+
+    public Spinner()
+    {
+        IsHitTestVisible = false;
+        IsVisibleChanged += (_, _) => Sync();
+        Loaded += (_, _) => Sync();
+        Unloaded += (_, _) => Remove();
+    }
+
+    void Sync()
+    {
+        if (IsVisible && IsLoaded)
+        {
+            Active.Add(this);
+            if (_timer is null)
+            {
+                _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(55) };
+                _timer.Tick += (_, _) =>
+                {
+                    _angle = (_angle + 30) % 360;
+                    foreach (var sp in Active) sp.InvalidateVisual();
+                };
+            }
+            if (!_timer.IsEnabled) _timer.Start();
+        }
+        else Remove();
+    }
+
+    void Remove()
+    {
+        if (Active.Remove(this) && Active.Count == 0) _timer?.Stop();
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        double s = Math.Min(ActualWidth, ActualHeight);
+        if (s < 4) return;
+        double cx = ActualWidth / 2, cy = ActualHeight / 2;
+        var brush = Foreground ?? Brushes.Gray;
+        if (_cachedSize != s || !ReferenceEquals(_cachedBrush, brush) || _arcGeo is null)
+        {
+            _cachedSize = s;
+            _cachedBrush = brush;
+            double stroke = Math.Max(1.6, s * 0.14);
+            double r = (s - stroke) / 2;
+            var trackBrush = brush.Clone();
+            trackBrush.Opacity = 0.22;
+            trackBrush.Freeze();
+            _trackPen = new Pen(trackBrush, stroke);
+            _trackPen.Freeze();
+            _arcPen = new Pen(brush, stroke) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            _arcPen.Freeze();
+            var arc = new StreamGeometry();
+            using (var ctx = arc.Open())
+            {
+                ctx.BeginFigure(new(cx, cy - r), false, false);
+                ctx.ArcTo(new(cx - r, cy), new(r, r), 0, true, SweepDirection.Clockwise, true, false);
+            }
+            arc.Freeze();
+            _arcGeo = arc;
+        }
+        double radius = (s - _trackPen!.Thickness) / 2;
+        dc.DrawEllipse(null, _trackPen, new(cx, cy), radius, radius);
+        dc.PushTransform(new RotateTransform(_angle, cx, cy));
+        dc.DrawGeometry(null, _arcPen, _arcGeo);
+        dc.Pop();
+    }
+}
+
+/// <summary>統一管理全程式按鈕的「等待中轉圈圈」狀態，支援重疊計數與彈出視窗時暫停。</summary>
+public static class Busy
+{
+    public static readonly DependencyProperty ActiveProperty = DependencyProperty.RegisterAttached(
+        "Active", typeof(bool), typeof(Busy), new PropertyMetadata(false));
+    public static bool GetActive(DependencyObject obj) => (bool)obj.GetValue(ActiveProperty);
+    public static void SetActive(DependencyObject obj, bool value) => obj.SetValue(ActiveProperty, value);
+
+    sealed class Counter { public int Count; public bool Flag; }
+    static readonly ConditionalWeakTable<DependencyObject, Counter> Counts = new();
+    static readonly HashSet<DependencyObject> Tracked = [];
+    static int _paused;
+
+    static void Refresh(DependencyObject d, Counter c)
+    {
+        bool on = c.Count > 0 || c.Flag;
+        if (on) Tracked.Add(d); else Tracked.Remove(d);
+        SetActive(d, on && _paused == 0);
+    }
+
+    public static IDisposable Enter(DependencyObject? target)
+    {
+        if (target is null) return Empty.Instance;
+        var c = Counts.GetOrCreateValue(target);
+        c.Count++;
+        Refresh(target, c);
+        return new Scope(() =>
+        {
+            c.Count = Math.Max(0, c.Count - 1);
+            Refresh(target, c);
+        });
+    }
+
+    public static void SetFlag(DependencyObject? target, bool on)
+    {
+        if (target is null) return;
+        var c = Counts.GetOrCreateValue(target);
+        if (c.Flag == on) return;
+        c.Flag = on;
+        Refresh(target, c);
+    }
+
+    /// <summary>開啟需要使用者輸入的對話框時暫時隱藏按鈕轉圈，關掉後若操作繼續會立刻恢復。</summary>
+    public static IDisposable Pause()
+    {
+        _paused++;
+        if (_paused == 1)
+            foreach (var d in Tracked.ToList()) SetActive(d, false);
+        return new Scope(() =>
+        {
+            _paused = Math.Max(0, _paused - 1);
+            if (_paused == 0)
+                foreach (var d in Tracked.ToList())
+                    if (Counts.TryGetValue(d, out var c)) Refresh(d, c);
+        });
+    }
+
+    sealed class Empty : IDisposable { public static readonly Empty Instance = new(); public void Dispose() { } }
+    sealed class Scope(Action end) : IDisposable { bool _done; public void Dispose() { if (_done) return; _done = true; end(); } }
+}
 
 /// <summary>專案分組清單的「全部展開／全部收起」命令與狀態記憶。</summary>
 public static class RepoGroups
@@ -400,6 +553,7 @@ static class RebaseWindow
         w.Content = root;
 
         list.SelectedIndex = 0;
+        using var _ = Busy.Pause();
         return w.ShowDialog() == true ? Steps() : null;
     }
 }

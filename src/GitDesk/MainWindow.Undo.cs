@@ -32,7 +32,7 @@ public partial class MainWindow
         ShowUndo();
     }
 
-    void Undo_Click(object s, RoutedEventArgs e) => Fire(UndoAsync);
+    void Undo_Click(object s, RoutedEventArgs e) => Fire(s, UndoAsync);
 
     async Task UndoAsync()
     {

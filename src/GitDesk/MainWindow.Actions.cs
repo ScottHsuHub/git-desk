@@ -25,9 +25,9 @@ public partial class MainWindow
             ? "名稱不能有空白或 ~ ^ : ? * [ \\，也不能用 - 開頭" : null;
 
     // ---- 遠端 ----
-    void Fetch_Click(object s, RoutedEventArgs e) => Fire(() => Do("Fetch", [["fetch", "--all", "--progress"]], net: true));
+    void Fetch_Click(object s, RoutedEventArgs e) => Fire(s, () => Do("Fetch", [["fetch", "--all", "--progress"]], net: true));
 
-    void Pull_Click(object s, RoutedEventArgs e) => Fire(async () =>
+    void Pull_Click(object s, RoutedEventArgs e) => Fire(s, async () =>
     {
         if (CurrentBranch is not { } b) { StatusText.Text = "目前不在分支上，無法 Pull"; return; }
         if (_snap!.Remotes.Count == 0) { await EditRemoteAsync(null); return; }
@@ -47,7 +47,7 @@ public partial class MainWindow
         await Do("Pull", [mode switch { 1 => ["rebase", "FETCH_HEAD"], 2 => ["merge", "--ff-only", "FETCH_HEAD"], _ => ["merge", "--no-edit", "--ff", "FETCH_HEAD"] }]);
     });
 
-    void Push_Click(object s, RoutedEventArgs e) => Fire(() => PushAsync(CurrentBranch));
+    void Push_Click(object s, RoutedEventArgs e) => Fire(s, () => PushAsync(CurrentBranch));
 
     async Task PushAsync(RefInfo? b)
     {
@@ -111,7 +111,7 @@ public partial class MainWindow
             await Do("切換到 " + what, [["switch", "--detach", hash]]);
     }
 
-    void NewBranch_Click(object s, RoutedEventArgs e) => Fire(() => NewBranchAsync("HEAD", CurrentName));
+    void NewBranch_Click(object s, RoutedEventArgs e) => Fire(s, () => NewBranchAsync("HEAD", CurrentName));
     async Task NewBranchAsync(string from, string what)
     {
         var f = new Form("新分支", "建立分支", $"從 {what} 建立。").Text("name", "分支名稱").Option("switch", "建立後切換過去", true)
@@ -155,7 +155,7 @@ public partial class MainWindow
         if (f.Show(this)) await Do("設定追蹤分支", [f["up"] == none ? ["branch", "--unset-upstream", r.Name] : ["branch", "--set-upstream-to=" + f["up"], r.Name]]);
     }
 
-    void Merge_Click(object s, RoutedEventArgs e) => Fire(async () =>
+    void Merge_Click(object s, RoutedEventArgs e) => Fire(s, async () =>
     {
         var names = _snap!.Refs.Where(r => !r.Current && r.Kind != RefKind.Tag).ToList();
         if (names.Count == 0) { StatusText.Text = "沒有其他分支可以合併"; return; }
@@ -227,7 +227,7 @@ public partial class MainWindow
     }
 
     // ---- stash、標籤 ----
-    void Stash_Click(object s, RoutedEventArgs e) => Fire(async () =>
+    void Stash_Click(object s, RoutedEventArgs e) => Fire(s, async () =>
     {
         if (_snap!.Status.Files.Count == 0) { StatusText.Text = "沒有變更可以收起"; return; }
         var f = new Form("Stash", "收起變更", "把未提交的變更收起來，工作目錄回到上一筆 commit。之後可以從左側的 Stash 取回。")
@@ -240,7 +240,7 @@ public partial class MainWindow
         await Do("Stash", [[.. a]]);
     });
 
-    void Tag_Click(object s, RoutedEventArgs e) => Fire(() => NewTagAsync("HEAD", CurrentName));
+    void Tag_Click(object s, RoutedEventArgs e) => Fire(s, () => NewTagAsync("HEAD", CurrentName));
     async Task NewTagAsync(string at, string what)
     {
         var f = new Form("新標籤", "建立標籤", $"標在 {what}。").Text("name", "標籤名稱").Text("msg", "說明（不填就建立輕量標籤）", "", true);
@@ -512,7 +512,7 @@ public partial class MainWindow
 
     List<object> MoreItems()
     {
-        MenuItem Act(string t, Func<Task> f, bool on = true) => Item(t, () => Fire(f), on);
+        MenuItem Act(string t, Func<Task> f, bool on = true) => Item(t, () => Fire(MoreButton, f), on);
         return
         [
             Act("Fetch 並清掉已刪除的遠端分支", () => Do("Fetch", [["fetch", "--all", "--prune", "--progress"]], net: true)),
@@ -593,7 +593,7 @@ public partial class MainWindow
     /// <summary>用瀏覽器開啟；測試會換掉。</summary>
     internal static Action<string> Browse = url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     static bool IsGitHub(string url) => new Uri(url).Host.Equals("github.com", StringComparison.OrdinalIgnoreCase);
-    void Web_Click(object s, RoutedEventArgs e) => Fire(() => OpenWeb(WebBase()));
+    void Web_Click(object s, RoutedEventArgs e) => Fire(s, () => OpenWeb(WebBase()));
     Task OpenCommitPage(CommitRow c) => OpenWeb(WebBase() is { } u ? IsGitHub(u) ? $"{u}/commit/{c.Hash}" : $"{u}/-/commit/{c.Hash}" : null);
     Task OpenMergeRequest(RefInfo? b)
     {

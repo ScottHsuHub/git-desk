@@ -156,14 +156,20 @@ public sealed class Form(string title, string ok, string intro = "", bool danger
         using var closed = new CancellationTokenSource();
         if (Checking is not null)
         {
-            var note = new TextBlock { Text = "正在檢查會不會衝突…", FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Foreground = Draw.Res("Muted") };
-            var noteBox = new Border { BorderThickness = new(1), BorderBrush = Brushes.Transparent, CornerRadius = new(4), Padding = new(0, 7, 0, 0), Margin = new(0, 8, 0, 0), Child = note };
+            var checkSpin = new Spinner { Width = 13, Height = 13, Foreground = Draw.Res("Accent"), Margin = new(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            var note = new TextBlock { Text = "正在檢查會不會衝突…", FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Foreground = Draw.Res("Muted"), VerticalAlignment = VerticalAlignment.Center };
+            var noteRow = new DockPanel();
+            DockPanel.SetDock(checkSpin, Dock.Left);
+            noteRow.Children.Add(checkSpin);
+            noteRow.Children.Add(note);
+            var noteBox = new Border { BorderThickness = new(1), BorderBrush = Brushes.Transparent, CornerRadius = new(4), Padding = new(0, 7, 0, 0), Margin = new(0, 8, 0, 0), Child = noteRow };
             body.Children.Add(noteBox);
             noteBox.Loaded += async (_, _) =>
             {
                 try
                 {
                     var (text, warn) = await Checking(closed.Token);
+                    checkSpin.Visibility = Visibility.Collapsed;
                     note.Text = text;
                     if (text == "") noteBox.Visibility = Visibility.Collapsed;
                     if (!warn) return;
@@ -230,6 +236,7 @@ public sealed class Form(string title, string ok, string intro = "", bool danger
         else yes.IsCancel = true;
 
         w.Loaded += (_, _) => (_fields.Select(f => f.Control).OfType<TextBox>().FirstOrDefault(t => !t.IsReadOnly) as UIElement ?? (danger ? row.Children[^1] : yes)).Focus();
+        using var pause = Busy.Pause();
         try { return w.ShowDialog() == true; }
         finally { closed.Cancel(); }
     }

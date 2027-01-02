@@ -98,13 +98,21 @@ public partial class MainWindow : Window
     static bool Expected(Exception e) => e is GitException or IOException or Win32Exception or UnauthorizedAccessException;
 
     /// <summary>事件處理都從這裡進來，錯誤統一顯示，不會讓程式關閉。</summary>
-    void Fire(Func<Task> f)
+    int _busyOps;
+    void SyncStatusSpinner() => StatusSpinner.Visibility = _busyOps > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    void Fire(Func<Task> f) => Fire(null, f);
+    void Fire(object? sender, Func<Task> f)
     {
         async Task Guard()
         {
+            using var _ = Busy.Enter(sender as DependencyObject);
+            _busyOps++;
+            SyncStatusSpinner();
             try { await f(); }
             catch (OperationCanceledException) { }
             catch (Exception e) when (Expected(e)) { ShowError("無法完成", e.Message); }
+            finally { _busyOps = Math.Max(0, _busyOps - 1); SyncStatusSpinner(); }
         }
         // f 可能在同步的部分就改了 Loading，兩個都要等
         var g = Guard();
@@ -123,8 +131,8 @@ public partial class MainWindow : Window
         else if (e.Key == Key.D3) SessionMode.IsChecked = true;
         else if (e.Key == Key.F) { HistoryMode.IsChecked = true; SearchBox.Focus(); SearchBox.SelectAll(); }
         else if (e.Key == Key.W) CloseTab(_repo);
-        else if (e.Key == Key.Z && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase { IsReadOnly: false }) Fire(UndoAsync); // 打字時的 Ctrl+Z 是復原文字
-        else if (e.Key == Key.Enter && WorkMode.IsChecked == true) Fire(CommitAsync);
+        else if (e.Key == Key.Z && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase { IsReadOnly: false }) Fire(UndoButton, UndoAsync); // 打字時的 Ctrl+Z 是復原文字
+        else if (e.Key == Key.Enter && WorkMode.IsChecked == true) Fire(CommitButton, CommitAsync);
         else return;
         e.Handled = true;
     }
@@ -234,7 +242,7 @@ public partial class MainWindow : Window
         catch (Exception e) when (Expected(e)) { r.Fail(e.Message); }
     }
 
-    void FetchAll_Click(object s, RoutedEventArgs e) => Fire(async () =>
+    void FetchAll_Click(object s, RoutedEventArgs e) => Fire(s, async () =>
     {
         if (_op is not null) { StatusText.Text = "請等目前的操作完成"; return; }
         var ct = Restart(ref _statusCts);
@@ -262,7 +270,7 @@ public partial class MainWindow : Window
     void Add_Click(object s, RoutedEventArgs e) => OpenMenu(AddButton, [.. AddItems(), new Separator(), Item("重新整理 (F5)", Refresh)]);
     IEnumerable<object> AddItems() =>
     [
-        Item("加入現有的資料夾…", () => AddFolder()), Item("Clone 遠端專案…", () => Fire(CloneAsync)), Item("建立新的 repo…", () => Fire(InitAsync)), Item("新分組…", NewGroup),
+        Item("加入現有的資料夾…", () => AddFolder()), Item("Clone 遠端專案…", () => Fire(AddButton, CloneAsync)), Item("建立新的 repo…", () => Fire(AddButton, InitAsync)), Item("新分組…", NewGroup),
     ];
 
     void AddFolder(string? group = null)
@@ -529,6 +537,8 @@ public partial class MainWindow : Window
         if (dir is null) return false;
         using var cts = new CancellationTokenSource();
         _op = cts;
+        _busyOps++;
+        SyncStatusSpinner();
         StatusText.Text = title + "…";
         OpProgress.Visibility = Visibility.Visible; OpProgress.IsIndeterminate = true;
         // 只有連線操作能取消：本機操作中途停掉可能留下做一半的狀態
@@ -554,6 +564,8 @@ public partial class MainWindow : Window
         finally
         {
             _op = null;
+            _busyOps = Math.Max(0, _busyOps - 1);
+            SyncStatusSpinner();
             OpProgress.IsIndeterminate = false; OpProgress.Visibility = CancelOp.Visibility = Visibility.Collapsed;
             Toolbar.IsEnabled = CommitButton.IsEnabled = true;
         }

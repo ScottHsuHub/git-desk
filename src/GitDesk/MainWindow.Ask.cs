@@ -45,6 +45,7 @@ public partial class MainWindow
         if (archived) why = "這段對話在 Codex 已經封存，取消封存後才能接著問。";
         AskButton.Content = running ? "停止" : archived ? "取消封存" : "發問";
         AskButton.IsEnabled = running || (why == "" || archived) && !_asking;
+        Busy.SetFlag(AskButton, running || _asking);
         AskText.IsEnabled = why == ""; // 等回答時可以先打下一個問題
         AskHint.Text = why != "" ? why : running ? (ask!.Doing != "" ? "正在做：" + ask.Doing : "等待回答…")
             : (NeedsCopy(s, _codexRunning) ? (s.Tool == "Codex" ? "Codex 正在執行，會另開一份副本來問，原本的不受影響。" : "這個 session 正開著，會另開一份副本來問，原本的不受影響。") : "")
@@ -85,7 +86,7 @@ public partial class MainWindow
         if (text == "" && !archived) { AskText.Focus(); return; }
         if (_asking) return;
         _asking = true;
-        Fire(async () => { try { await (archived ? UnarchiveAsync(shown) : AskSessionAsync(shown, text)); } finally { _asking = false; ShowAskAgain(); } });
+        Fire(s, async () => { try { await (archived ? UnarchiveAsync(shown) : AskSessionAsync(shown, text)); } finally { _asking = false; ShowAskAgain(); } });
     }
 
     async Task UnarchiveAsync(AgentSession s)
@@ -138,13 +139,16 @@ public partial class MainWindow
             if (!found && ask.Id != "") { found = true; GoTo(ask); if (_newAsk == ask) _newAsk = null; await RescanAsync(); }
             else await ShowSessionAsync();
             NewAsk.Content = _newAsk is null ? "新提問" : "取消提問";
+            Busy.SetFlag(NewAsk, _newAsk is not null);
         });
         NewAsk.Content = _newAsk is null ? "新提問" : "取消提問";
+        Busy.SetFlag(NewAsk, _newAsk is not null);
         if (!found) StatusText.Text = $"正在請 {ask.Request.Tool} 開始…";
         await ShowSessionAsync();
         await Task.Run(() => ask.RunAsync(cts.Token)); // 啟動指令可能被防毒拖慢，不要卡住畫面
         if (_newAsk == ask) _newAsk = null;
         NewAsk.Content = "新提問";
+        Busy.SetFlag(NewAsk, false);
         if (!IsLoaded) return;
         StatusText.Text = ask.Error == "" ? $"{ask.Request.Tool} 回答完了" + (ask.Note != "" ? $"（{ask.Note}）" : "") : $"{ask.Request.Tool} 沒有完成回答";
         if (!found) GoTo(ask);

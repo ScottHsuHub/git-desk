@@ -237,7 +237,7 @@ public partial class MainWindow
             else StatusText.Text = $"找不到 {q}";
         });
     }
-    void ClearSearch_Click(object s, RoutedEventArgs e) { SearchBox.Text = ""; _reflog = false; if (!_shownQuery.HasGraph) Fire(ReloadAsync); }
+    void ClearSearch_Click(object s, RoutedEventArgs e) { SearchBox.Text = ""; _reflog = false; if (!_shownQuery.HasGraph) Fire(s, ReloadAsync); }
 
     static ScrollViewer? Scroller(DependencyObject d)
     {

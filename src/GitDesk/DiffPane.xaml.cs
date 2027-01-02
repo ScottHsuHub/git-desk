@@ -57,6 +57,7 @@ public partial class DiffPane : UserControl
     {
         _cts.Cancel(); _cts = new();
         var ct = _cts.Token;
+        using var busy = more ? Busy.Enter(LoadMore) : null;
         if (more) { LoadMore.IsEnabled = false; TruncatedText.Text = "載入中…"; }
         else Reset("讀取中…");
         try
@@ -127,6 +128,7 @@ public partial class DiffPane : UserControl
     internal async Task ApplyAsync(bool discard)
     {
         if (_file is not { } f || Apply is null || Lines.ItemsSource is not List<DiffLine> shown) return;
+        using var _ = Busy.Enter(discard ? DiscardLines : StageLines);
         var selected = Lines.SelectedItems.Cast<DiffLine>().Select(l => l.Raw).ToHashSet();
         try
         {

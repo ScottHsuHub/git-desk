@@ -54,10 +54,10 @@ public partial class MainWindow
     }
 
     static List<FileChange> Picked(ListBox l) => l.SelectedItems.Cast<FileChange>().ToList();
-    void StageAll_Click(object s, RoutedEventArgs e) => Fire(() => StageAsync(UnstagedList.Items.Cast<FileChange>().ToList()));
-    void StageSelected_Click(object s, RoutedEventArgs e) => Fire(() => StageAsync(Picked(UnstagedList)));
-    void UnstageAll_Click(object s, RoutedEventArgs e) => Fire(() => UnstageAsync(StagedList.Items.Cast<FileChange>().ToList()));
-    void UnstageSelected_Click(object s, RoutedEventArgs e) => Fire(() => UnstageAsync(Picked(StagedList)));
+    void StageAll_Click(object s, RoutedEventArgs e) => Fire(s, () => StageAsync(UnstagedList.Items.Cast<FileChange>().ToList()));
+    void StageSelected_Click(object s, RoutedEventArgs e) => Fire(s, () => StageAsync(Picked(UnstagedList)));
+    void UnstageAll_Click(object s, RoutedEventArgs e) => Fire(s, () => UnstageAsync(StagedList.Items.Cast<FileChange>().ToList()));
+    void UnstageSelected_Click(object s, RoutedEventArgs e) => Fire(s, () => UnstageAsync(Picked(StagedList)));
 
     async Task StageAsync(List<FileChange> files)
     {
@@ -105,7 +105,7 @@ public partial class MainWindow
         catch (Exception e) when (Expected(e)) { ShowError("無法移到資源回收筒", e.Message); return false; }
     }
 
-    void DiscardAll_Click(object s, RoutedEventArgs e) => Fire(async () =>
+    void DiscardAll_Click(object s, RoutedEventArgs e) => Fire(s, async () =>
     {
         var files = _snap!.Status.Files;
         if (files.Count == 0) { StatusText.Text = "沒有未提交的變更"; return; }
@@ -122,7 +122,7 @@ public partial class MainWindow
 
     // ---- commit ----
     void GoCommit_Click(object s, RoutedEventArgs e) { WorkMode.IsChecked = true; CommitMessage.Focus(); }
-    void Commit_Click(object s, RoutedEventArgs e) => Fire(CommitAsync);
+    void Commit_Click(object s, RoutedEventArgs e) => Fire(s, CommitAsync);
 
     void Amend_Click(object s, RoutedEventArgs e) => Fire(async () =>
     {
@@ -160,16 +160,16 @@ public partial class MainWindow
 
     // ---- 進行中的操作 ----
     string StateCommand => _snap!.State switch { RepoState.Rebase => "rebase", RepoState.CherryPick => "cherry-pick", RepoState.Revert => "revert", RepoState.ApplyPatch => "am", _ => "merge" };
-    void Continue_Click(object s, RoutedEventArgs e) => Fire(async () =>
+    void Continue_Click(object s, RoutedEventArgs e) => Fire(s, async () =>
     {
         if (_snap!.State == RepoState.Merge) { if (CommitMessage.Text.Trim() == "") CommitMessage.Text = _mergeMessage ?? "合併"; await CommitAsync(); return; }
         if (await Do("繼續", [[StateCommand, "--continue"]]) && CommitMessage.Text == _mergeMessage) CommitMessage.Text = "";
     });
-    void Skip_Click(object s, RoutedEventArgs e) => Fire(async () =>
+    void Skip_Click(object s, RoutedEventArgs e) => Fire(s, async () =>
     {
         if (Form.Confirm(this, "略過這一筆", "這一筆 commit 的變更不會套用，你在這一步解到一半的內容也會消失。", "略過", true)) await Do("略過", [[StateCommand, "--skip"]]);
     });
-    void Abort_Click(object s, RoutedEventArgs e) => Fire(async () =>
+    void Abort_Click(object s, RoutedEventArgs e) => Fire(s, async () =>
     {
         if (Form.Confirm(this, "中止", "會回到操作開始前的狀態，這次解過的衝突也會消失。", "中止", true)) await Do("中止", [[StateCommand, "--abort"]]);
     });
