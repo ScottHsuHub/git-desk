@@ -89,56 +89,92 @@ public sealed class GraphCell : FrameworkElement
     }
 }
 
-/// <summary>分支、標籤的小牌子加上 commit 標題。</summary>
+/// <summary>標籤、分支的小牌子加上 commit 標題。每一個都顯示，一行放不下就換行，那一列變高。</summary>
 public sealed class SubjectCell : FrameworkElement
 {
     static readonly Brush Ink = Draw.Res("Ink"), Pending = Draw.Res("Muted"),
         HeadBg = Draw.Res("RefHeadBg"), HeadInk = Draw.Res("RefHeadInk"),
         LocalBg = Draw.Res("RefLocalBg"), LocalInk = Draw.Res("RefLocalInk"),
         RemoteBg = Draw.Res("RefRemoteBg"), RemoteInk = Draw.Res("RefRemoteInk"),
-        TagBg = Draw.Res("RefTagBg"), TagInk = Draw.Res("RefTagInk"),
-        OverflowBg = Draw.Res("RefOverflowBg");
+        TagBg = Draw.Res("RefTagBg"), TagInk = Draw.Res("RefTagInk");
     static readonly Pen RemotePen = Draw.Pen(Draw.Res("RefRemoteBorder"), 1),
-        TagPen = Draw.Pen(Draw.Res("RefTagBorder"), 1),
-        OverflowPen = Draw.Pen(Draw.Res("RefOverflowBorder"), 1);
+        TagPen = Draw.Pen(Draw.Res("RefTagBorder"), 1);
+    const double Gap = 5, Inset = 12, PillHeight = 18, LineHeight = 22;
 
-    public SubjectCell() { ClipToBounds = true; Height = GraphCell.RowHeight; DataContextChanged += (_, _) => InvalidateVisual(); }
+    internal sealed record Pill(RefLabel Ref, string Text, double X, int Line, double Width);
+    /// <summary>標題接在最後一個牌子後面；剩的位置太少就自己一行。</summary>
+    internal sealed record Arranged(Pill[] Pills, double SubjectX, int SubjectLine)
+    {
+        public double Height => GraphCell.RowHeight + LineHeight * SubjectLine;
+    }
+
+    internal static Arranged Arrange(RefLabel[] refs, double subjectWidth, double width, Func<string, bool, double> measure)
+    {
+        var pills = new List<Pill>();
+        double x = 0; int line = 0;
+        // 標籤是版本位置，排最前面：v2.0.7 先於自己的 rc，也先於 deploy/web/… 這種路徑式的；再來是目前分支、本機、遠端
+        foreach (var r in refs.OrderByDescending(r => r.Kind == RefKind.Tag).ThenByDescending(r => r.Current).ThenBy(r => r.Kind)
+            .ThenBy(r => r.Kind == RefKind.Tag && r.Name.Contains('/')).ThenBy(r => r.Name, StringComparer.Ordinal))
+        {
+            var mark = r.Current ? "✓ " : "";
+            var text = mark + r.Name;
+            double w = measure(text, r.Current) + Inset;
+            // 單一個名稱就比欄位寬時才縮短，留尾端的版本號和日期
+            for (int cut = 1; w > width && cut < r.Name.Length; cut++) w = measure(text = mark + "…" + r.Name[cut..], r.Current) + Inset;
+            if (x > 0 && x + w > width) { x = 0; line++; }
+            pills.Add(new(r, text, x, line, w));
+            x += w + Gap;
+        }
+        if (x > 0) x += 3;
+        if (x > 0 && width - x < Math.Min(subjectWidth, Math.Max(120, width * 0.3))) { x = 0; line++; }
+        return new([.. pills], x, line);
+    }
+
+    RefLabel[]? _refs; double _width; Arranged _arranged = new([], 0, 0);
+    internal Arranged Shown => _arranged;
+
+    Arranged Layout(CommitRow row, double width)
+    {
+        if (ReferenceEquals(_refs, row.Refs) && _width == width) return _arranged;
+        _arranged = row.Refs.Length == 0 ? new([], 0, 0)
+            : Arrange(row.Refs, Subject(row).Width, width, (s, bold) => Draw.Text(this, s, bold ? Draw.UiBold : Draw.Ui, 11, Ink).Width);
+        (_refs, _width) = (row.Refs, width);
+        var cut = _arranged.Pills.Where(p => !p.Text.EndsWith(p.Ref.Name)).Select(p => p.Ref.Name).ToList();
+        ToolTip = cut.Count > 0 ? string.Join("\n", cut) : null;
+        return _arranged;
+    }
+
+    FormattedText Subject(CommitRow row) => Draw.Text(this, row.Subject, row.Hash is null ? Draw.UiItalic : Draw.Ui, 13, row.Hash is null ? Pending : Ink);
+
+    public SubjectCell() { ClipToBounds = true; DataContextChanged += (_, _) => { _refs = null; InvalidateMeasure(); InvalidateVisual(); }; }
+
+    protected override Size MeasureOverride(Size available) =>
+        new(0, DataContext is CommitRow row && available.Width is >= 10 and < 1e5 ? Layout(row, available.Width).Height : GraphCell.RowHeight);
 
     protected override void OnRender(DrawingContext dc)
     {
         if (DataContext is not CommitRow row || ActualWidth < 10) return;
-        double h = ActualHeight > 0 ? ActualHeight : GraphCell.RowHeight;
-        double midY = h / 2;
+        double h = ActualHeight;
         dc.DrawRectangle(Brushes.Transparent, null, new(0, 0, ActualWidth, h)); // 整格都能感應滑鼠
-        double x = 0;
-        int shown = 0;
-        foreach (var r in row.Refs.OrderByDescending(r => r.Current).ThenBy(r => r.Kind))
+        var a = Layout(row, ActualWidth);
+        double Mid(int line) => (h - LineHeight * a.SubjectLine) / 2 + LineHeight * line;
+        foreach (var p in a.Pills)
         {
-            bool more = x > ActualWidth * 0.55;
-            var (bg, pen, ink) = more
-                ? (OverflowBg, OverflowPen, Pending)
-                : r.Kind switch
-                {
-                    RefKind.Head => (HeadBg, (Pen?)null, HeadInk),
-                    RefKind.Local => (LocalBg, (Pen?)null, LocalInk),
-                    RefKind.Remote => (RemoteBg, RemotePen, RemoteInk),
-                    _ => (TagBg, TagPen, TagInk),
-                };
-            var label = more ? $"+{row.Refs.Length - shown}" : (r.Current ? "✓ " : "") + r.Name;
-            var t = Draw.Text(this, label, !more && r.Current ? Draw.UiBold : Draw.Ui, 11, ink);
-            t.MaxTextWidth = Math.Max(40, ActualWidth * 0.45);
-            double pillW = t.Width + 12, pillH = 18;
-            dc.DrawRoundedRectangle(bg, pen, new(x + 0.5, midY - pillH / 2, pillW, pillH), 3.5, 3.5);
-            dc.DrawText(t, new(x + 6.5, midY - t.Height / 2));
-            x += pillW + 5;
-            shown++;
-            if (more) break;
+            var (bg, pen, ink) = p.Ref.Kind switch
+            {
+                RefKind.Head => (HeadBg, (Pen?)null, HeadInk),
+                RefKind.Local => (LocalBg, (Pen?)null, LocalInk),
+                RefKind.Remote => (RemoteBg, RemotePen, RemoteInk),
+                _ => (TagBg, TagPen, TagInk),
+            };
+            var t = Draw.Text(this, p.Text, p.Ref.Current ? Draw.UiBold : Draw.Ui, 11, ink);
+            dc.DrawRoundedRectangle(bg, pen, new(p.X + 0.5, Mid(p.Line) - PillHeight / 2, p.Width, PillHeight), 3.5, 3.5);
+            dc.DrawText(t, new(p.X + 6.5, Mid(p.Line) - t.Height / 2));
         }
-        if (x > 0) x += 3;
-        if (ActualWidth - x < 12) return;
-        var s = Draw.Text(this, row.Subject, row.Hash is null ? Draw.UiItalic : Draw.Ui, 13, row.Hash is null ? Pending : Ink);
-        s.MaxTextWidth = ActualWidth - x;
-        dc.DrawText(s, new(x, midY - s.Height / 2));
+        if (ActualWidth - a.SubjectX < 12) return;
+        var s = Subject(row);
+        s.MaxTextWidth = ActualWidth - a.SubjectX;
+        dc.DrawText(s, new(a.SubjectX, Mid(a.SubjectLine) - s.Height / 2));
     }
 
     protected override void OnRenderSizeChanged(SizeChangedInfo i) { base.OnRenderSizeChanged(i); InvalidateVisual(); }

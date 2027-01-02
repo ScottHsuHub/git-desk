@@ -23,6 +23,8 @@ public sealed class Settings
     public bool? CustomRepoOrder { get; set; }
     public List<string> Tabs { get; set; } = [];
     public string? ActiveTab { get; set; }
+    /// <summary>專案清單側欄收起來了。</summary>
+    public bool? HideRepos { get; set; }
     /// <summary>使用者選擇不要再提醒的版本。</summary>
     public string? SkipVersion { get; set; }
     bool _readOnly;

@@ -105,8 +105,6 @@
     <SolidColorBrush x:Key="RefTagBg" Color="#FFF3CC" po:Freeze="True"/>
     <SolidColorBrush x:Key="RefTagBorder" Color="#E5C56B" po:Freeze="True"/>
     <SolidColorBrush x:Key="RefTagInk" Color="#6B4700" po:Freeze="True"/>
-    <SolidColorBrush x:Key="RefOverflowBg" Color="#EEF2F5" po:Freeze="True"/>
-    <SolidColorBrush x:Key="RefOverflowBorder" Color="#CBD4DC" po:Freeze="True"/>
 
     <!-- 字型 -->
     <FontFamily x:Key="Ui">Segoe UI, Microsoft JhengHei UI</FontFamily>

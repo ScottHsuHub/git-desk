@@ -437,6 +437,63 @@ public sealed class UiTests
     });
 
     [Fact]
+    public Task Sidebar_toggles() => OnUi(async () =>
+    {
+        using var r = new TempRepo();
+        r.Write("a", "1\n"); r.Commit("one");
+        var s = Settings.InMemory(); s.Add(r.Dir);
+        var d = new Driver(r, s); var w = d.W;
+        w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle();
+        w.RepoColumn.Width = new(300); await d.Settle(); // 使用者拉過的寬度
+        double graph = w.CommitList.ActualWidth;
+        Shot((FrameworkElement)w.Content, "sidebar-open"); Assert.Equal("收起專案清單 (Ctrl+B)", w.SidebarButton.ToolTip);
+
+        await d.Click(w.SidebarButton); Shot((FrameworkElement)w.Content, "sidebar-closed");
+        Assert.False(w.RepoList.IsVisible); Assert.True(s.HideRepos); Assert.Equal("展開專案清單 (Ctrl+B)", w.SidebarButton.ToolTip);
+        Assert.InRange(w.CommitList.ActualWidth - graph, 300, 310); // 空出來的全部給右邊
+        await d.Tool("Fetch"); Assert.DoesNotContain(d.Forms, f => f.Contains("無法")); // 收起來時其他功能照常
+
+        var again = new MainWindow(s) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; // 下次啟動還是收起來的
+        again.Show(); await again.Loading; Assert.False(again.RepoList.IsVisible);
+        again.ToggleSidebar(); await again.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle); Assert.True(again.RepoList.IsVisible); Assert.Equal(242, again.RepoColumn.ActualWidth, 1.0); again.Close();
+
+        s.HideRepos = true; w.PaletteItems().Single(i => i.Text == "展開專案清單").Run(); await d.Settle(); // Ctrl+P 也找得到
+        Assert.True(w.RepoList.IsVisible); Assert.Equal(300, w.RepoColumn.ActualWidth, 1.0); Assert.Equal(graph, w.CommitList.ActualWidth, 1.0);
+        w.Close();
+    });
+
+    /// <summary>標籤、本機分支、遠端分支都是版本位置，同一個 commit 上再多也要全部看得到。</summary>
+    [Fact]
+    public Task Tags_stay_visible() => OnUi(async () =>
+    {
+        using var r = new TempRepo(true);
+        r.Write("a", "1\n"); r.Commit("一次部署四台");
+        foreach (var t in new[] { "v0.0.27-rc.5", "deploy/web/test/20261229.5", "deploy/cms/test/20261229.3", "deploy/api/test/20261229.4" }) r.Run("tag", t);
+        r.Write("a", "2\n"); r.Commit("升級套件，修補弱點");
+        foreach (var b in new[] { "staging", "deploy" }) r.Run("branch", b);
+        r.Run("push", "-q", "origin", "main", "staging", "deploy", "main:deploy_batch"); r.Run("tag", "v2.0.7-rc.2"); r.Run("tag", "v2.0.7");
+        r.Run("switch", "-qc", "develop"); r.Write("a", "3\n"); r.Commit("下一版");
+        var d = new Driver(r); var w = d.W;
+        w.OpenRepo(w.RepoList.Items.Cast<RepoItem>().Single(), true); await d.Settle();
+        SubjectCell Cell(string subject) => Find<SubjectCell>(w.CommitList).Single(c => ((CommitRow)c.DataContext).Subject == subject);
+        foreach (var (width, shot) in new[] { (1536.0, "tags"), (1260, "tags-medium"), (w.MinWidth, "tags-narrow"), (1536, "tags-again") })
+        {
+            w.Width = width; await d.Settle(); Shot((FrameworkElement)w.Content, shot);
+            var busy = Cell("升級套件，修補弱點"); var deploy = Cell("一次部署四台"); var plain = Cell("下一版");
+            Assert.Equal(["v2.0.7", "v2.0.7-rc.2", "deploy", "main", "staging", "origin/deploy", "origin/deploy_batch", "origin/main", "origin/staging"], busy.Shown.Pills.Select(p => p.Text));
+            Assert.Equal(["v0.0.27-rc.5", "deploy/api/test/20261229.4", "deploy/cms/test/20261229.3", "deploy/web/test/20261229.5"], deploy.Shown.Pills.Select(p => p.Ref.Name));
+            foreach (var c in new[] { busy, deploy, plain })
+            {
+                Assert.InRange(c.ActualHeight, c.Shown.Height - 1, c.Shown.Height + 1); // 列高要跟著換行，不然下面幾行會被切掉
+                var item = (ListViewItem)w.CommitList.ItemContainerGenerator.ContainerFromItem(c.DataContext);
+                Assert.Equal(item.ActualHeight, Find<GraphCell>(item).Single().ActualHeight, 1.0); // 線要畫滿整列，上下才接得起來
+            }
+            Assert.InRange(plain.ActualHeight, 27, 29); // 沒放滿的列維持原本高度
+        }
+        w.Close();
+    });
+
+    [Fact]
     public Task Filter_graph() => OnUi(async () =>
     {
         using var r = new TempRepo(true);
@@ -682,7 +739,7 @@ public sealed class UiTests
         // 開著的：另開副本，答完跳到副本，原本的紀錄沒有變
         await Pick(Open); Assert.Equal("打到一半", w.AskText.Text); Assert.Contains("另開一份副本", w.AskHint.Text); w.AskText.Text = "現在做到哪？"; var file = Directory.GetFiles(f.Claude, Open + ".jsonl", SearchOption.AllDirectories).Single(); var before = File.ReadAllText(file);
         cmd = new([FakeCommand.Init(Copy)], [FakeCommand.Start, FakeCommand.Delta("做到一半"), FakeCommand.Done("做到一半")], then: (Path.Combine(Path.GetDirectoryName(file)!, Copy + ".jsonl"), () => Record("現在做到哪？", "做到一半"))); Press();
-        await Until(() => w.StatusText.Text == "Claude 回答完了" && Now() == Copy, "跳到副本"); Assert.Contains("--fork-session", cmd.Args); Assert.Equal(["你：現在做到哪？", "Claude：做到一半"], Talk()); Assert.Equal(before, File.ReadAllText(file));
+        await Until(() => w.StatusText.Text == "Claude 回答完了" && Now() == Copy && w.ShownSession.StartsWith(Copy), "跳到副本"); Assert.Contains("--fork-session", cmd.Args); Assert.Equal(["你：現在做到哪？", "Claude：做到一半"], Talk()); Assert.Equal(before, File.ReadAllText(file));
 
         // 停止和失敗：問題還在，可以改了再問
         await Pick(Shut); cmd = new([FakeCommand.Init(Shut), FakeCommand.Start, FakeCommand.Delta("才剛開始")], wait: true); w.AskText.Text = "會停掉的"; Press(); await Until(() => Talk().Last() == "Claude：才剛開始", "開始回答"); Press();

@@ -38,7 +38,11 @@
           </Button>
           <Button Style="{StaticResource CaptionCloseButton}" Content="&#xE8BB;" Command="{x:Static SystemCommands.CloseWindowCommand}" ToolTip="關閉" AutomationProperties.Name="關閉"/>
         </StackPanel>
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,12,0">
+        <!-- 放在標題列，清單收起來之後按鈕還在同一個位置 -->
+        <Button x:Name="SidebarButton" DockPanel.Dock="Left" Style="{StaticResource CaptionButton}" Width="40" FontSize="14" Click="Sidebar_Click" RenderTransformOrigin="0.5,0.5">
+          <Button.RenderTransform><ScaleTransform ScaleX="-1"/></Button.RenderTransform><!-- 這個圖示畫的是右側面板，翻過來用 -->
+        </Button>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,12,0">
           <Image Source="pack://application:,,,/GitDesk;component/GitDesk.ico" Width="16" Height="16" Margin="0,0,8,0" RenderOptions.BitmapScalingMode="HighQuality"/>
           <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource InkSecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
@@ -48,7 +52,7 @@
     <Grid.ColumnDefinitions><ColumnDefinition x:Name="RepoColumn" Width="242" MinWidth="210"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
 
     <!-- 專案清單 -->
-    <DockPanel Background="{StaticResource Panel}">
+    <DockPanel x:Name="RepoPanel" Background="{StaticResource Panel}">
       <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="10,10,10,10">
         <StackPanel>
           <DockPanel Margin="0,0,0,8">
@@ -207,7 +211,7 @@
         </ListBox.ItemTemplate>
       </ListBox>
     </DockPanel>
-    <GridSplitter Grid.Column="1" Width="5"/>
+    <GridSplitter x:Name="RepoSplitter" Grid.Column="1" Width="5"/>
 
     <DockPanel Grid.Column="2">
       <!-- 分頁 -->
@@ -392,7 +396,7 @@
                     <ListView.ContextMenu><ContextMenu Opened="CommitMenu_Opened"/></ListView.ContextMenu>
                     <ListView.ItemContainerStyle>
                       <Style TargetType="ListViewItem">
-                        <Setter Property="Height" Value="28"/>
+                        <Setter Property="MinHeight" Value="28"/>
                         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                         <Setter Property="VerticalContentAlignment" Value="Stretch"/>
                         <Setter Property="Foreground" Value="{StaticResource Ink}"/>

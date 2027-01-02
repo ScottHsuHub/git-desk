@@ -23,9 +23,10 @@ dotnet run --project src\GitDesk -c Release
 | 區塊 | 內容 |
 |---|---|
 | 專案清單 | 第一次啟動匯入 SourceTree 書籤，可搜尋、只看有變更的、全部 Fetch、Clone、建立 repo。`●` 未提交、`↑` 未推送、`↓` 遠端較新 |
+| 收起專案清單 | 按視窗左上角的按鈕或 Ctrl+B，整個側欄收起來，位置讓給分支圖；再按一次展開。下次啟動會記住 |
 | 分頁 | 單擊專案開暫時分頁（斜體，會被下一個換掉），雙擊固定。下次啟動會還原 |
 | 分支樹 | 本機、遠端、標籤、Stash、worktree、子模組；單擊跳到 commit，雙擊切換分支，右鍵是全部操作。把分支拖到另一條上，可以選合併或 rebase |
-| 歷史與分支圖 | 所有分支的線圖，捲到底自動接著載入；可搜尋訊息、作者、路徑、程式內容、SHA；選兩筆會比較差異 |
+| 歷史與分支圖 | 所有分支的線圖，commit 上的標籤、本機分支、遠端分支全部顯示，標籤排最前面，放不下就換行；捲到底自動接著載入；可搜尋訊息、作者、路徑、程式內容、SHA；選兩筆會比較差異 |
 | 只看或隱藏分支 | 在分支樹對分支、資料夾、遠端或標籤按右鍵，分支圖可以只看那幾條，或把它們藏起來；每個專案各自記住 |
 | 復原 | 退回上一步：commit、切換、合併、Pull、rebase、重設、cherry-pick、revert、建立／刪除／改名本機分支。可以連續退，關掉程式就清空 |
 | 衝突預先檢查 | 合併、rebase、Pull 之前先試算，列出可能衝突的檔案，不動工作目錄 |
@@ -38,7 +39,7 @@ dotnet run --project src\GitDesk -c Release
 | 檔案右鍵 | 檔案歷史、blame、外部比較、還原成某版本、另存、.gitignore、停止追蹤、解衝突選一邊 |
 | 更多 | Reflog、套用 patch、worktree、建立 MR、姓名與 Email 設定、gc |
 
-快捷鍵：Ctrl+P 搜尋專案、分支或操作、Ctrl+Z 復原上一步、F5 重新整理、Ctrl+1 工作區、Ctrl+2 歷史、Ctrl+3 Session、Ctrl+F 搜尋、Ctrl+Enter commit、Ctrl+W 關分頁。
+快捷鍵：Ctrl+P 搜尋專案、分支或操作、Ctrl+B 收起或展開專案清單、Ctrl+Z 復原上一步、F5 重新整理、Ctrl+1 工作區、Ctrl+2 歷史、Ctrl+3 Session、Ctrl+F 搜尋、Ctrl+Enter commit、Ctrl+W 關分頁。
 
 每個執行過的指令和 git 的回應都在右下角「操作紀錄」，網址裡的帳密會遮掉。
 

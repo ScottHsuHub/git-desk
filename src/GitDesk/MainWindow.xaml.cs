@@ -81,6 +81,7 @@ public partial class MainWindow : Window
         CommitDetail.Find = FindLinks;
         CommitDetail.Open = url => Fire(() => OpenWeb(url));
         TabStrip.ItemsSource = _tabs;
+        ShowSidebar();
         PreviewKeyDown += Window_KeyDown;
         Loaded += (_, _) => { _repos = _settings.Repos.Select(e => new RepoItem(e)).ToList(); RestoreTabs(); ShowRepos(); StartSessions(); };
         Activated += (_, _) => CheckForChanges();
@@ -115,6 +116,7 @@ public partial class MainWindow : Window
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         if (e.Key == Key.F5) Refresh();
         else if (ctrl && e.Key == Key.P) OpenPalette();
+        else if (ctrl && e.Key == Key.B) ToggleSidebar();
         else if (!ctrl || _repo is null) return;
         else if (e.Key == Key.D1) WorkMode.IsChecked = true;
         else if (e.Key == Key.D2) HistoryMode.IsChecked = true;
@@ -128,6 +130,22 @@ public partial class MainWindow : Window
     }
 
     // ---- 專案清單 ----
+    (GridLength Width, double Min) _sidebar;
+    void Sidebar_Click(object s, RoutedEventArgs e) => ToggleSidebar();
+    internal void ToggleSidebar() { _settings.HideRepos = _settings.HideRepos == true ? null : true; _settings.Save(); ShowSidebar(); }
+
+    /// <summary>收起時整欄讓給分支圖；展開時回到原本拉好的寬度。</summary>
+    void ShowSidebar()
+    {
+        bool hide = _settings.HideRepos == true;
+        if (hide && RepoColumn.MinWidth > 0) { _sidebar = (RepoColumn.Width, RepoColumn.MinWidth); (RepoColumn.MinWidth, RepoColumn.Width) = (0, new(0)); }
+        else if (!hide && RepoColumn.MinWidth == 0) (RepoColumn.Width, RepoColumn.MinWidth) = _sidebar;
+        RepoPanel.Visibility = RepoSplitter.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
+        var name = hide ? "展開專案清單" : "收起專案清單";
+        (SidebarButton.Content, SidebarButton.ToolTip) = (hide ? "\uE8A0" : "\uE89F", name + " (Ctrl+B)");
+        System.Windows.Automation.AutomationProperties.SetName(SidebarButton, name);
+    }
+
     void ShowRepos()
     {
         ApplyRepoOrder();

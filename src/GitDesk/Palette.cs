@@ -136,6 +136,7 @@ public partial class MainWindow
                 yield return new(r.Kind switch { RefKind.Local => r.Current ? "目前分支" : "分支", RefKind.Remote => "遠端分支", _ => "標籤" }, r.Name, "", jump, () => Fire(() => CheckoutAsync(r)));
             }
         }
+        yield return new("操作", _settings.HideRepos == true ? "展開專案清單" : "收起專案清單", "Ctrl+B", ToggleSidebar);
         foreach (var m in AddItems().OfType<MenuItem>()) yield return Of(m);
         foreach (var r in _repos.Concat(_tabs).Distinct().OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)) yield return new("專案", r.Name, $"{r.Group}  {r.Branch}", () => OpenRepo(r, true));
     }
